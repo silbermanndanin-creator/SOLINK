@@ -1,0 +1,77 @@
+# StoreVision - edge deployment for one or more stores.
+# Start:   cp .env.example .env  (edit secrets)  &&  docker compose up -d --build
+# Demo:    docker compose exec api python -m app.cli seed-demo
+# Only the web UI (port 3000) is published, and only on localhost by default.
+# Put a TLS reverse proxy / VPN / outbound tunnel in front of it - never expose cameras.
+name: storevision
+
+x-api-env: &api-env
+  SV_ENVIRONMENT: ${SV_ENVIRONMENT:-production}
+  SV_DATABASE_URL: postgresql+psycopg://storevision:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/storevision
+  SV_REDIS_URL: redis://redis:6379/0
+  SV_SECRET_KEY: ${SV_SECRET_KEY:?set SV_SECRET_KEY}
+  SV_CREDENTIAL_ENCRYPTION_KEY: ${SV_CREDENTIAL_ENCRYPTION_KEY:?set SV_CREDENTIAL_ENCRYPTION_KEY}
+  SV_COOKIE_SECURE: ${SV_COOKIE_SECURE:-true}
+  SV_DEMO_MODE: ${SV_DEMO_MODE:-false}
+  SV_TASKS_EAGER: "false"
+  SV_SMTP_HOST: ${SV_SMTP_HOST:-}
+  SV_SMTP_PORT: ${SV_SMTP_PORT:-587}
+  SV_SMTP_USER: ${SV_SMTP_USER:-}
+  SV_SMTP_PASSWORD: ${SV_SMTP_PASSWORD:-}
+  SV_SMTP_FROM: ${SV_SMTP_FROM:-}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: storevision
+      POSTGRES_USER: storevision
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U storevision"], interval: 10s, retries: 10 }
+    networks: [internal]
+
+  redis:
+    # Valkey: BSD-licensed, Redis-protocol compatible (Redis >= 7.4 is no longer BSD)
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    networks: [internal]
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment: *api-env
+    volumes: [appdata:/data, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
+    depends_on: { db: { condition: service_healthy }, redis: { condition: service_started } }
+    networks: [internal]
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    environment: *api-env
+    command: ["celery", "-A", "app.workers.celery_app.celery", "worker", "--loglevel=INFO", "--concurrency=2"]
+    volumes: [appdata:/data, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
+    depends_on: [api]
+    networks: [internal]
+
+  beat:
+    build: ./backend
+    restart: unless-stopped
+    environment: *api-env
+    command: ["celery", "-A", "app.workers.celery_app.celery", "beat", "--loglevel=INFO", "--schedule=/data/celerybeat-schedule"]
+    volumes: [appdata:/data]
+    depends_on: [api]
+    networks: [internal]
+
+  web:
+    build: { context: ./frontend, args: { SV_API_URL: "http://api:8000" } }
+    restart: unless-stopped
+    ports: ["${SV_WEB_BIND:-127.0.0.1}:${SV_WEB_PORT:-3000}:3000"]
+    depends_on: [api]
+    networks: [internal]
+
+volumes: { pgdata: {}, redisdata: {}, appdata: {} }
+networks: { internal: {} }
