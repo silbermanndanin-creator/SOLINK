@@ -22,7 +22,7 @@
 
 | Obligation | Product control | Status |
 |---|---|---|
-| Notice before surveillance | Location setting for "surveillance notice date" and a checklist (see below) | Checklist here; in-app tracking is planned (Phase 3) |
+| Notice before surveillance | Location setting for "surveillance notice date" and a checklist (see below) | Checklist here; in-app tracking is planned (not yet built) |
 | No surveillance in private areas | Camera registration asks for the area; documentation forbids private-area cameras; no covert mode exists | Process control |
 | No audio by default | Audio tracks stripped before recording and viewing; enabling needs `audio_legal_acknowledgement` | Implemented + tested (`test_recording_indexed_and_audio_stripped`, `test_audio_requires_legal_acknowledgement`) |
 | Purpose limitation / minimisation | Exceptions only on POS-linked events; no facial recognition, biometrics, emotion recognition or cross-camera identity tracking (will not be built) | Enforced by design |
@@ -31,6 +31,8 @@
 | Retention & destruction | Configurable retention per data type (defaults: video 30 days, clips 365, raw POS 400, notifications 90, health 180); enforcement job; holds for evidence | Implemented + tested (expired recording files deleted, held ones kept) |
 | Fair process | Exceptions labelled "not a finding of wrongdoing"; adverse status needs a privileged reviewer **and** written notes; no guilt or risk scores for people; flagged value is never called loss | Implemented + tested |
 | Security of information | See SECURITY.md | Implemented, see known gaps |
+| Disclosure to third parties (police, insurers) | Evidence packages with a stated purpose; share links that expire, are download-limited, optionally passcode-protected, and need an acknowledgement for unredacted footage; every download audited; manual redaction of bystanders | Implemented + tested. Whether a disclosure is lawful is a decision for the business (see question 6) |
+| Investigations | Cases record evidence, notes, findings and who did what; a finding against a person needs `exceptions.finalize` and a written summary; the package states that exceptions are not findings | Implemented + tested. Procedural fairness (a chance to respond) is a workplace process outside the software |
 | Access / correction requests (APP 12/13) | Search by date/register; export of a person's records is manual for now | Partial |
 
 ## Go-live checklist (per location)

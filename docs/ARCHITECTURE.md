@@ -75,6 +75,21 @@ so a new calibration immediately corrects every historical event. Sync confidenc
 Coverage is computed from recorded `video_segments` (indexed every 60 s by the `media-maintenance` job); missing footage is reported explicitly with the gap ranges — it is never
 papered over.
 
+## Investigations and evidence
+
+```
+transaction / exception / clip ──▶ InvestigationEvidence (same org + location; soft removal with reason)
+case status change / evidence change ──▶ refresh_holds(): clips, their originals, segments overlapping clips and
+                                         segments in each linked transaction's evidence window get retention_hold
+export ──▶ build_package(): verify clip SHA-256 ──▶ zip (case.json, pos/, exceptions.json, cameras.json, video/original|redacted,
+           notes.json, chain_of_custody.json, manifest.json with per-file SHA-256, README.txt) ──▶ EvidenceExport
+share ──▶ EvidenceShareLink (token hash, expiry, download limit, passcode) ──▶ public /share/evidence/<token>
+redact ──▶ FFmpeg blur/box filter graph over chosen regions ──▶ new SavedClip (is_redacted, derived_from_clip_id, derivation)
+```
+
+Chain of custody is the audit log filtered to the case and its exports (created, evidence added/removed, notes, status
+changes, exports, links created/revoked, downloads with IP and user agent). It is copied into each package.
+
 ## Rule engine
 
 Rules are JSON (validated by strict pydantic models, unknown keys rejected):

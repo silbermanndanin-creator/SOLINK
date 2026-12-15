@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, Download, Keyboard, Save, X } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { EventTimeline, Receipt, ReviewStatus, SeverityBadge, TxStatus, VideoEvidence } from "@/components/domain";
+import { AddToCase } from "@/components/cases";
 import { useSession } from "@/components/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -168,6 +169,8 @@ function TransactionPane({ id, tz, onClose }: { id: number; tz: string; onClose:
       </div>
       {detail.error ? <div className="p-4"><ErrorState error={detail.error} /></div> : !detail.data ? <Loading /> : (
         <div className="space-y-4 p-4">
+          <AddToCase type="transaction" id={detail.data.transaction.id} locationId={detail.data.transaction.location_id}
+            defaultTitle={`Review of transaction ${detail.data.transaction.external_id}`} />
           {can("video.view") && <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Linked footage</h4>
             {video.loading ? <Loading label="Resolving recordings…" /> : video.error ? <ErrorState error={video.error} /> : <VideoEvidence video={video.data} tz={tz} onChanged={video.reload}
               context={{ transactionId: detail.data.transaction.id, eventId: video.data?.event?.id }} />}</section>}

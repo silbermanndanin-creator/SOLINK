@@ -202,4 +202,45 @@ def exception_report(db: Session, org_id: int, location: Location, start_day: da
         "verified_losses": {"substantiated_loss_cents": k["substantiated_loss_cents"],
                             "note": "Only losses recorded by an authorised reviewer after investigation."},
         "camera_availability": [{"camera_id": c.id, "name": c.name, "uptime_fraction": up.get(c.id)} for c in cams],
+        "investigations": investigation_summary(db, org_id, location.id, start, end),
     }
+
+
+def investigation_summary(db: Session, org_id: int, location_id: int, start, end) -> dict:
+    """Case activity for a period. Case losses are findings recorded on resolved cases by authorised reviewers."""
+    from app.models import Investigation
+    base = (Investigation.organisation_id == org_id, Investigation.location_id == location_id)
+    opened = db.scalar(select(func.count()).where(*base, Investigation.created_at >= start, Investigation.created_at < end))
+    resolved = db.execute(select(Investigation.finding, func.count(), func.coalesce(func.sum(Investigation.substantiated_loss_cents), 0))
+                          .where(*base, Investigation.resolved_at >= start, Investigation.resolved_at < end,
+                                 Investigation.status.in_(("resolved", "closed")))
+                          .group_by(Investigation.finding)).all()
+    open_now = db.scalar(select(func.count()).where(*base, Investigation.status.in_(("open", "in_review"))))
+    return {"opened": int(opened or 0), "resolved": int(sum(n for _, n, _ in resolved)), "open_at_report_time": int(open_now or 0),
+            "resolved_by_finding": {f or "none": int(n) for f, n, _ in resolved},
+            "case_substantiated_loss_cents": int(sum(v for _, _, v in resolved)),
+            "note": "Case losses are recorded on resolved investigations by authorised reviewers. They may overlap "
+                    "with exception-level substantiated losses for the same transactions and are reported separately."}
+
+
+def location_comparison(db: Session, org_id: int, locations: list[Location], start_day: date, days: int) -> list[dict]:
+    rows = []
+    for loc in locations:
+        r = exception_report(db, org_id, loc, start_day, days)
+        t, e = r["totals"], r["exceptions"]
+        ups = [c["uptime_fraction"] for c in r["camera_availability"] if c["uptime_fraction"] is not None]
+        rows.append({
+            "location_id": loc.id, "location": loc.name, "code": loc.code,
+            "sales_cents": t["sales_cents"], "transactions": t["transactions"], "cash_sales_cents": t["cash_sales_cents"],
+            "refund_cents": t["refund_cents"], "void_and_deleted_count": t["void_and_deleted_count"],
+            "discount_cents": t["discount_cents"], "exceptions": e["total"],
+            "exceptions_per_100_transactions": round(e["total"] * 100 / t["transactions"], 2) if t["transactions"] else None,
+            "reviewed": e["reviewed"], "unreviewed": e["unreviewed"],
+            "reviewed_fraction": round(e["reviewed"] / e["total"], 3) if e["total"] else None,
+            "flagged_value_cents": r["suspicious_activity"]["flagged_value_cents"],
+            "substantiated_loss_cents": r["verified_losses"]["substantiated_loss_cents"],
+            "case_substantiated_loss_cents": r["investigations"]["case_substantiated_loss_cents"],
+            "open_investigations": r["investigations"]["open_at_report_time"],
+            "camera_availability": round(sum(ups) / len(ups), 4) if ups else None,
+        })
+    return rows

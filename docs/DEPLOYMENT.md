@@ -60,6 +60,18 @@ storevision.example.com {
 
 The proxy must overwrite `X-Forwarded-For` as above (the API uses it for per-IP rate limiting). Never expose `api`, `db`, `redis`, cameras or the NVR to the internet.
 
+### Evidence share links
+
+Share links (`/share/evidence/<token>`) are served by the web app like every other page. External recipients (police,
+insurers) can only use them if they can reach that address. Options, from most to least restrictive:
+- download the package yourself and hand it over on removable media or a secure file transfer;
+- expose only `/share/evidence/*` and `/api/share/evidence/*` through the reverse proxy or tunnel, with everything else
+  kept behind the VPN;
+- expose the whole UI (it still needs a login).
+
+Making any of it reachable from the internet is a decision for the business owner. Set `SV_PUBLIC_BASE_URL` to the public
+origin so the copied link is complete.
+
 ### POS file drops
 
 Mount the folder your back-office software exports to by setting `SV_IMPORT_FOLDER` in `.env` (mounted read-only at

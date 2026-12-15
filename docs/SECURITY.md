@@ -58,6 +58,23 @@ scope return **404** (not 403), so their existence isn't revealed. Covered by ac
 - Clips are stored under `/data/clips/<org>` with a SHA-256 for the MP4 and for its manifest. Retention follows the
   `clips` policy, and evidence holds are respected.
 
+## Investigations and evidence sharing
+
+- Cases, evidence links and exports use the same location scope as everything else (out of scope → 404). Linked items
+  must belong to the case's location. Investigation notes are append-only (DB trigger). Removing evidence keeps the link
+  with who, when and why.
+- Evidence packages verify each clip's stored SHA-256 before packaging; a mismatch stops the export (409) and is audited.
+  The manifest lists every file with its SHA-256; the package's own hash is stored and shown.
+- **Share links** (`/share/evidence/<token>`): the token has 256 bits of randomness and only its SHA-256 is stored; the
+  URL is shown once. Links expire (at most `SV_SHARE_LINK_MAX_HOURS`, default 168), allow at most 20 downloads, can be
+  revoked, and can require a passcode (Argon2). Five wrong passcodes revoke the link. The public endpoints are rate-limited
+  per IP (30/min), return the same 404 for unknown, expired, revoked and used-up links, and record every download with IP
+  and user agent. Tokens are redacted from logs. Sharing a package that contains unredacted footage needs an explicit
+  acknowledgement. Creating links needs `investigations.manage` and `video.export`.
+- **Redaction** creates a new clip (re-encoded H.264, audio removed) with a derivative manifest naming the original and
+  its SHA-256, the regions, method and reason. The original file is never modified. Redaction is manual; there is no
+  automatic face blurring.
+
 ## Data protection
 
 - No full card numbers or CVV are stored; POS card fields, if present, should be masked at source.

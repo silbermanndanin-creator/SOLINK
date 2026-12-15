@@ -21,13 +21,19 @@ Deferred from Phase 2:
 - Main/sub-stream selection per view (the relay records and serves the camera's `main` stream)
 - H.265 → H.264 transcoding for browsers without HEVC support
 
-## Phase 3 — Investigations & evidence
-- Investigations API/UI: link transactions, exceptions and clips; notes; assignment; status; outcome (AT8)
-- Evidence package: clips + receipt + event log + review history + manifest with SHA-256 per file and chain-of-custody log (AT9)
-- Automatic retention holds for evidence
-- Notification channels (email, webhook), per-user preferences, escalation
-- Report builder, scheduled PDFs; multi-location comparisons
+## Phase 3 — Investigations & evidence ✅ (complete, see PROGRESS.md)
+Cases (`INV-YYYY-NNNNN`) linking transactions, exceptions and clips; append-only notes; assignment with notifications;
+status workflow and findings (adverse findings need `exceptions.finalize`); automatic retention holds while a case is
+active; evidence packages (zip with POS records, event timestamps, exceptions and reviews, cameras, clips, notes, chain of
+custody, SHA-256 manifest); expiring, passcode-protected, download-limited share links; manual redaction producing
+labelled derivatives; location comparison report; investigation summary in reports (AT8).
+
+Deferred from Phase 3:
+- Automatic face blurring (needs an on-premises detector; Phase 4). Redaction is manual rectangles over the whole clip.
+- Time-ranged or tracked redaction regions
+- PDF reports and case summaries; per-user notification preferences; webhook notification channel
 - Access/correction request workflow (APP 12/13); surveillance-notice tracking per location
+- Evidence storage on object storage (S3-compatible) with object lock
 
 ## Phase 4 — Computer vision (on-premises, opt-in)
 - Motion search on recordings; anonymous person/vehicle detection on sub-streams (ONNX Runtime, licence-reviewed models)

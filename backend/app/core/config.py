@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     media_relay_password: str = ""
     recordings_dir: Path = Path("/recordings")  # same volume MediaMTX records into
     max_clip_seconds: int = 900
+    # Evidence share links: longest allowed lifetime, and the public origin used to build link URLs
+    # (e.g. https://storevision.example.com). Empty = return a relative path.
+    share_link_max_hours: int = 168
+    public_base_url: str = ""
     record_segment_seconds: int = 300
     camera_offline_after_seconds: int = 90
 

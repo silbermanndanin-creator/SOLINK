@@ -161,6 +161,10 @@ class SavedClip(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     derived_from_clip_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("saved_clips.id", ondelete="SET NULL"))
     is_redacted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # How a derivative was produced (e.g. {"kind": "redaction", "regions": [...], "encoder": "libx264"}).
+    derivation: Mapped[dict | None] = mapped_column(JSONB)
+    # Set while the clip is evidence in an open investigation; retention skips held clips.
+    retention_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     duration_seconds: Mapped[float | None] = mapped_column(Float)
     manifest_path: Mapped[str | None] = mapped_column(Text)
     manifest_sha256: Mapped[str | None] = mapped_column(String(64))

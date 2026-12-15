@@ -6,10 +6,10 @@ Self-hosted loss-prevention platform for restaurants and retail. StoreVision lin
 > StoreVision is an independent, clean-room implementation built from publicly documented *categories* of functionality.
 > It contains no third-party proprietary code, branding, assets or private APIs. See [docs/RESEARCH.md](docs/RESEARCH.md).
 
-**Status: Phase 2 complete (POS exceptions + live, recorded and transaction-linked video).** Investigations and evidence packages are Phase 3.
+**Status: Phase 3 complete (POS exceptions, live/recorded/transaction-linked video, investigations and evidence packages).** Computer vision is Phase 4.
 See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemented.
 
-## What it does today (Phases 1–2)
+## What it does today (Phases 1–3)
 
 | Area | Implemented |
 |---|---|
@@ -17,9 +17,11 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemen
 | Exceptions | 15 built-in rules (A–O), JSON rule builder with dry-run, explainable 0–100 review-priority score, data-completeness indicator, capability gating, dedupe and cooldowns |
 | Review | Six review statuses, mandatory notes, adverse findings restricted to authorised reviewers, append-only review history |
 | Video | MediaMTX relay (internal only): RTSP cameras, audio stripped by default, continuous fMP4 recording, live HLS grid, playback timeline with gaps and exception markers, MP4 clip export (stream copy) with a SHA-256 evidence manifest, camera health monitoring with offline alerts. Browsers get video only through the API with short-lived per-camera tokens; viewing and exports are audited |
+| Investigations | Cases linking transactions, exceptions and clips; append-only notes; assignment; findings (adverse ones restricted to authorised reviewers); automatic retention holds; chain of custody |
+| Evidence | Zip packages with POS records, event timestamps, camera details, clips, notes, chain of custody and a SHA-256 manifest; expiring, download-limited, passcode-protected share links for external recipients; manual redaction producing labelled copies (originals untouched) |
 | Transaction ↔ video | Register↔camera mapping, per-register and per-camera clock offsets, calibration history (including from the player), sync confidence, evidence player at the calibrated moment, explicit "no footage" and gap reporting |
 | Transaction explorer | 17 filters, sort, pagination, totals, saved searches, CSV export (audited), receipt view, keyboard shortcuts |
-| Dashboard | KPIs, hourly sales, normalised weekly exception rates, camera health, alerts, reports, scheduled report emails |
+| Dashboard & reports | KPIs, hourly sales, normalised weekly exception rates, camera health, alerts, daily and weekly reports (suspicious activity kept separate from verified losses), location comparison (CSV), scheduled report emails |
 | Security | Argon2 passwords, TOTP MFA, lockout, RBAC with location scoping, tenant isolation, CSRF, rate limits, encrypted credentials, log redaction, audit log, retention policies |
 | Demo mode | Clearly labelled synthetic chicken-shop dataset: 2 stores, 5 registers, 6 cameras, 30 days, ~560 tx/day/store, resettable. With the relay running, demo cameras stream and record a synthetic test pattern (no historical footage) |
 

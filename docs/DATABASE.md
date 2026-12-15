@@ -20,8 +20,10 @@ cd backend && .venv/bin/alembic upgrade head
 The trigger rejects `UPDATE` and `DELETE` on the guarded tables unless the transaction has run
 `SET LOCAL storevision.allow_purge = 'on'`. Only demo reset (which deletes whole demonstration organisations) and the raw-POS
 retention purge set it. Retention policies never purge transaction events, exception reviews or audit logs. Video segments
-flagged `retention_hold` and saved clips without an expiry are kept. Placing a hold automatically when footage is added to an
-investigation is Phase 3 work. Corrections are recorded as new rows.
+flagged `retention_hold` and saved clips without an expiry are kept. Clips and segments linked to an open, in-review or resolved
+investigation are held automatically (`saved_clips.retention_hold`, `video_segments.retention_hold`); holds are recomputed
+when evidence or case status changes and released when the case is closed. `investigation_notes` is also append-only.
+Corrections are recorded as new rows.
 
 ## Tables by area
 
@@ -43,7 +45,11 @@ fields, `derived` flag, `raw_record_ids`), `payments`, `refunds`, `discounts`, `
 `score_breakdown`, `data_completeness`, `dedupe_key`, status), `exception_reviews` (append-only status history with notes,
 reviewer, substantiated loss in cents).
 
-**Cases** (Phase 3 UI/API) — `investigations`, `investigation_evidence`, `investigation_notes`, `evidence_exports`.
+**Cases** — `investigations` (reference `INV-YYYY-NNNNN`, status, priority, assignee, finding, substantiated loss in
+cents, resolver), `investigation_evidence` (transaction, exception or clip; soft removal with reason),
+`investigation_notes` (append-only), `evidence_exports` (zip path, SHA-256, manifest and its hash, options, whether it
+contains redacted footage), `evidence_share_links` (token hash, recipient, purpose, expiry, download limit and count,
+passcode hash, failed attempts, revocation). `saved_clips` gains `derivation` (redaction details) and `retention_hold`.
 
 **Operations** — `notifications`, `report_schedules`, `audit_logs` (append-only, scrubbed details, IP, user agent),
 `retention_policies`, `saved_searches`.

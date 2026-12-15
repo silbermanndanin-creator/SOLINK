@@ -5,7 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api import admin, auth, dashboard, exceptions, integrations, locations, media, transactions
+from app.api import (admin, auth, dashboard, evidence, exceptions, integrations, investigations, locations, media,
+                     transactions)
 from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.logging import configure_logging
@@ -15,7 +16,7 @@ settings = get_settings()
 configure_logging(settings.log_level)
 log = logging.getLogger("storevision")
 
-app = FastAPI(title="StoreVision API", version="0.2.0", redoc_url=None,
+app = FastAPI(title="StoreVision API", version="0.3.0", redoc_url=None,
               # Interactive docs load Swagger UI from a public CDN, so they are only served outside production.
               docs_url=None if settings.environment == "production" else "/api/docs",
               openapi_url=None if settings.environment == "production" else "/api/openapi.json",
@@ -55,5 +56,5 @@ def health():
 
 
 for r in (auth.router, transactions.router, exceptions.router, integrations.router, locations.router,
-          dashboard.router, admin.router, media.router):
+          dashboard.router, admin.router, media.router, investigations.router, evidence.router):
     app.include_router(r)

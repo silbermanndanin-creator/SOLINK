@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { SeverityBadge, Stat, STATUS_LABEL } from "@/components/domain";
+import { FINDING_LABEL } from "@/components/cases";
 import { useSession } from "@/components/session";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,7 +46,14 @@ export default function Reports() {
               <CardContent><div className="text-2xl font-semibold tabular">{aud(rep.suspicious_activity.flagged_value_cents)}</div>
                 <div className="mt-1 text-xs text-muted-foreground">{rep.exceptions.total} exceptions · {rep.exceptions.reviewed} reviewed · {rep.exceptions.unreviewed} unreviewed · {rep.exceptions.under_investigation} under investigation</div></CardContent></Card>
             <Card className="border-destructive/40"><CardHeader><CardTitle>Verified losses</CardTitle><CardDescription>{rep.verified_losses.note}</CardDescription></CardHeader>
-              <CardContent><div className="text-2xl font-semibold tabular">{aud(rep.verified_losses.substantiated_loss_cents)}</div></CardContent></Card></div>
+              <CardContent><div className="text-2xl font-semibold tabular">{aud(rep.verified_losses.substantiated_loss_cents)}</div>
+                {rep.investigations && <div className="mt-1 text-xs text-muted-foreground">Plus {aud(rep.investigations.case_substantiated_loss_cents)} recorded on investigations resolved in this period</div>}</CardContent></Card></div>
+          {rep.investigations && <Card><CardHeader><CardTitle>Investigations</CardTitle><CardDescription>{rep.investigations.note}</CardDescription></CardHeader>
+            <CardContent className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+              <span>Opened <b className="tabular">{rep.investigations.opened}</b></span><span>Resolved <b className="tabular">{rep.investigations.resolved}</b></span>
+              <span>Open now <b className="tabular">{rep.investigations.open_at_report_time}</b></span>
+              {Object.entries(rep.investigations.resolved_by_finding ?? {}).map(([k, v]) => <span key={k} className="text-muted-foreground">{FINDING_LABEL[k] ?? k}: <b className="text-foreground">{v as number}</b></span>)}
+            </CardContent></Card>}
           <div className="grid gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-2"><CardHeader><CardTitle>Exceptions by rule</CardTitle></CardHeader><CardContent className="p-0">
               {rep.exceptions.by_rule.length === 0 ? <EmptyState title="No exceptions" /> : <Table><THead><TR><TH>Rule</TH><TH>Severity</TH><TH className="text-right">Count</TH><TH className="text-right">Unreviewed</TH></TR></THead>
@@ -56,6 +64,32 @@ export default function Reports() {
               <ul className="space-y-1 text-sm">{rep.camera_availability.map((c: any) => <li key={c.camera_id} className="flex justify-between"><span className="truncate">{c.name}</span>
                 <span className="tabular">{c.uptime_fraction == null ? "no data" : `${(c.uptime_fraction * 100).toFixed(1)}%`}</span></li>)}</ul></CardContent></Card></div>
         </div>)}
+      <Comparison date={date} days={days} />
     </div>
   );
+}
+
+const pct = (f: number | null | undefined) => f == null ? "—" : `${(f * 100).toFixed(1)}%`;
+
+/** Side-by-side figures for every location the user can access. */
+function Comparison({ date, days }: { date: string; days: number }) {
+  const { me } = useSession();
+  const params = qs({ date, days });
+  const r = useApi<any>(me.locations.length > 1 ? `/api/reports/comparison${params}` : null);
+  if (me.locations.length < 2) return null;
+  return <Card className="mt-6"><CardHeader className="flex-row items-start justify-between space-y-0">
+    <div><CardTitle>Location comparison</CardTitle><CardDescription>All locations you can access, same period. Flagged value is under review and is not a loss.</CardDescription></div>
+    <Button variant="outline" size="sm" asChild><a href={`/api/reports/comparison${params}&format=csv`}><Download />CSV</a></Button></CardHeader>
+    <CardContent className="overflow-x-auto p-0">{r.error ? <div className="p-4"><ErrorState error={r.error} /></div> : !r.data ? <Loading /> :
+      <Table data-testid="comparison"><THead><TR><TH>Location</TH><TH className="text-right">Sales</TH><TH className="text-right">Transactions</TH><TH className="text-right">Cash</TH>
+        <TH className="text-right">Refunds</TH><TH className="text-right">Voids/deletions</TH><TH className="text-right">Discounts</TH><TH className="text-right">Exceptions</TH>
+        <TH className="text-right">per 100 tx</TH><TH className="text-right">Reviewed</TH><TH className="text-right">Flagged (not loss)</TH><TH className="text-right">Verified loss</TH>
+        <TH className="text-right">Open cases</TH><TH className="text-right">Camera uptime</TH></TR></THead>
+        <TBody>{r.data.rows.map((x: any) => <TR key={x.location_id}><TD className="whitespace-nowrap">{x.location}</TD>
+          <TD className="text-right tabular">{aud(x.sales_cents)}</TD><TD className="text-right tabular">{x.transactions}</TD><TD className="text-right tabular">{aud(x.cash_sales_cents)}</TD>
+          <TD className="text-right tabular">{aud(x.refund_cents)}</TD><TD className="text-right tabular">{x.void_and_deleted_count}</TD><TD className="text-right tabular">{aud(x.discount_cents)}</TD>
+          <TD className="text-right tabular">{x.exceptions}</TD><TD className="text-right tabular">{x.exceptions_per_100_transactions ?? "—"}</TD><TD className="text-right tabular">{pct(x.reviewed_fraction)}</TD>
+          <TD className="text-right tabular">{aud(x.flagged_value_cents)}</TD><TD className="text-right tabular">{aud(x.substantiated_loss_cents + x.case_substantiated_loss_cents)}</TD>
+          <TD className="text-right tabular">{x.open_investigations}</TD><TD className="text-right tabular">{pct(x.camera_availability)}</TD></TR>)}</TBody></Table>}
+    </CardContent></Card>;
 }

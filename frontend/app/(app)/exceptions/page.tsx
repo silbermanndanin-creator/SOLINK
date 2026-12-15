@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { EventTimeline, ReviewStatus, SeverityBadge, STATUS_LABEL, VideoEvidence } from "@/components/domain";
+import { AddToCase } from "@/components/cases";
 import { useSession } from "@/components/session";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,6 +107,7 @@ function ExceptionPane({ id, tz, canReview, canFinalize, onClose, onChanged }:
           <div className="flex flex-wrap gap-2"><SeverityBadge s={x.severity} /><ReviewStatus s={x.status} /><Badge variant="outline">Score {x.score}/100</Badge>
             <Badge variant={x.data_completeness === "complete" ? "success" : "medium"}>Data {x.data_completeness}</Badge></div>
           <p className="leading-relaxed">{x.explanation}</p>
+          <AddToCase type="exception" id={x.id} locationId={x.location_id} defaultTitle={`${x.rule_name ?? "Exception"} ${x.public_id}`} onDone={() => { d.reload(); onChanged(); }} />
           <div><h4 className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Why this score</h4>
             <ul className="space-y-0.5 text-xs">{x.score_breakdown.filter((b: any) => b.points > 0).map((b: any, i: number) =>
               <li key={i} className="flex justify-between"><span>{b.reason}</span><span className="tabular">+{b.points}</span></li>)}</ul>
