@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import hash_password
 from app.core.timeutil import utcnow
-from app.models import AuditLog, Location, Notification, RetentionPolicy, Role, User, UserLocationAccess
+from app.models import AuditLog, Location, Notification, RetentionPolicy, Role, User, UserLocationAccess, UserSession
 from app.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -75,6 +75,8 @@ class UserPatch(BaseModel):
     is_active: bool | None = None
     all_locations: bool | None = None
     location_ids: list[int] | None = None
+    new_password: str | None = Field(default=None, min_length=12, max_length=256)
+    unlock: bool | None = None
 
 
 @router.patch("/users/{uid}")
@@ -94,8 +96,20 @@ def patch_user(uid: int, body: UserPatch, scope: Scope = Depends(require("users.
         u.all_locations = body.all_locations
     if body.location_ids is not None:
         _set_locations(db, scope, u, body.location_ids)
+    if body.unlock or body.new_password:
+        u.failed_logins, u.locked_until = 0, None
+    if body.new_password:
+        if uid == scope.user.id:
+            raise HTTPException(422, "use Change password for your own account")
+        u.password_hash = hash_password(body.new_password)
+        now = utcnow()
+        for sess in db.scalars(select(UserSession).where(UserSession.user_id == uid, UserSession.revoked_at.is_(None))):
+            sess.revoked_at = now  # force re-login everywhere
+    details = body.model_dump(exclude_none=True, exclude={"new_password"})
+    if body.new_password:
+        details["login_reset"] = True
     audit(db, action="user.updated", org_id=scope.org_id, user_id=scope.user.id, entity_type="user", entity_id=uid,
-          ip=scope.ip, details=body.model_dump(exclude_none=True))
+          ip=scope.ip, details=details)
     db.commit()
     db.refresh(u)
     return user_out(db, u)
@@ -192,5 +206,13 @@ def demo_reset(scope: Scope = Depends(require("demo.manage")), db: Session = Dep
     if not org.is_demo:
         raise HTTPException(403, "only a demonstration organisation can be reset")
     from app.seed.demo import reset_demo
+    actor = scope.user.email
     db.close()
-    return reset_demo()
+    result = reset_demo()
+    # The old demo organisation (and its audit log) is purged, so record the reset in the new one.
+    from app.core.db import SessionLocal
+    with SessionLocal() as s2:
+        audit(s2, action="demo.reset", org_id=result["organisation_id"],
+              details={"requested_by": actor, "purged_organisations": result.get("purged_organisations")})
+        s2.commit()
+    return result

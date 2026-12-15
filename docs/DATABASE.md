@@ -1,0 +1,60 @@
+# Database
+
+PostgreSQL 16, managed with Alembic (`backend/alembic/versions`). 41 tables. All timestamps are `timestamptz` stored in UTC.
+All money is `BIGINT` cents. Every tenant table has `organisation_id`; most also have `location_id`.
+
+## Migrations
+
+| Revision | Purpose |
+|---|---|
+| 0001_initial_schema | All tables |
+| 0002_append_only_guards | `sv_append_only_guard()` trigger on `transaction_events`, `exception_reviews`, `audit_logs` |
+| 0003_widen_job_status | `pos_import_jobs.status` → `varchar(30)` |
+
+```bash
+cd backend && .venv/bin/alembic upgrade head
+```
+
+## Append-only guarantee
+
+The trigger rejects `UPDATE` and `DELETE` on the guarded tables unless the transaction has run
+`SET LOCAL storevision.allow_purge = 'on'`. Only demo reset (which deletes whole demonstration organisations) and the raw-POS
+retention purge set it. Retention policies never purge transaction events, exception reviews or audit logs. Video segments
+flagged `retention_hold` and saved clips without an expiry are kept. Placing a hold automatically when footage is added to an
+investigation is Phase 3 work. Corrections are recorded as new rows.
+
+## Tables by area
+
+**Tenancy & access** — `organisations`, `locations` (IANA timezone, trading hours JSON, `is_demo`), `permissions`, `roles`,
+`role_permissions`, `users` (Argon2 hash, TOTP secret encrypted, lockout counters), `user_location_access`, `user_sessions`
+(SHA-256 of the token only).
+
+**POS** — `pos_integrations` (type, mapping config, declared capabilities, `export_mode` final_only|event_stream, encrypted
+secrets), `pos_import_jobs`, `raw_pos_records` (unmodified source row + hash, kept separately from normalised data),
+`transactions` (projected state), `transaction_items`, `transaction_events` (append-only, `dedupe_key` unique, four time
+fields, `derived` flag, `raw_record_ids`), `payments`, `refunds`, `discounts`, `cash_drawer_events`,
+`reconciliation_records`, `registers` (`clock_offset_seconds`).
+
+**Video** — `cameras`, `camera_streams` (RTSP URL Fernet-encrypted, credentials stored separately, never returned),
+`camera_health_events`, `camera_zones`, `register_camera_mappings` (`camera_offset_seconds`, `pre_seconds`, `post_seconds`,
+`is_primary`), `clock_calibrations`, `video_segments` (`retention_hold`), `video_events`, `saved_clips`.
+
+**Exceptions** — `exception_rules` (JSON definition, version), `exception_events` (public id `EXC-XXXXXXXX`, score,
+`score_breakdown`, `data_completeness`, `dedupe_key`, status), `exception_reviews` (append-only status history with notes,
+reviewer, substantiated loss in cents).
+
+**Cases** (Phase 3 UI/API) — `investigations`, `investigation_evidence`, `investigation_notes`, `evidence_exports`.
+
+**Operations** — `notifications`, `report_schedules`, `audit_logs` (append-only, scrubbed details, IP, user agent),
+`retention_policies`, `saved_searches`.
+
+## Conventions
+
+- Primary keys `BIGINT` identity. Public identifiers (e.g. `EXC-…`) are random and non-sequential.
+- Money: `*_cents BIGINT`. Parsing rejects floats and sub-cent values (`app/core/money.py`).
+- Card data: only last-4 / masked values if a POS supplies them; strings of 13–19 digits are redacted from logs.
+- Index strategy: `(organisation_id, location_id, <time>)` on high-volume tables; unique `(integration_id, row_hash)` on raw
+  records and unique `dedupe_key` on events and exceptions.
+
+Approximate volume per store: ~600 transactions/day → ~3,500 events/day → ~1.3M events/year. PostgreSQL handles this
+comfortably on modest hardware; see DEPLOYMENT.md for sizing.

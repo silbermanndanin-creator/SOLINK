@@ -2,7 +2,13 @@ import os
 import tempfile
 import uuid
 
-os.environ.setdefault("SV_DATABASE_URL", "postgresql+psycopg://storevision:storevision@localhost:5432/storevision_test")
+# Tests DROP and recreate the public schema, so they only ever use SV_TEST_DATABASE_URL (never SV_DATABASE_URL)
+# and refuse any database whose name does not end in "_test".
+_test_url = os.environ.get("SV_TEST_DATABASE_URL",
+                           "postgresql+psycopg://storevision:storevision@localhost:5432/storevision_test")
+if not _test_url.rsplit("/", 1)[-1].split("?")[0].endswith("_test"):
+    raise SystemExit(f"refusing to run tests against non-test database: {_test_url.rsplit('@', 1)[-1]}")
+os.environ["SV_DATABASE_URL"] = _test_url
 os.environ["SV_DATA_DIR"] = tempfile.mkdtemp(prefix="sv-test-")
 os.environ["SV_TASKS_EAGER"] = "true"
 os.environ["SV_SECRET_KEY"] = "test-secret-key-0123456789"

@@ -15,7 +15,10 @@ settings = get_settings()
 configure_logging(settings.log_level)
 log = logging.getLogger("storevision")
 
-app = FastAPI(title="StoreVision API", version="0.1.0",
+app = FastAPI(title="StoreVision API", version="0.1.0", redoc_url=None,
+              # Interactive docs load Swagger UI from a public CDN, so they are only served outside production.
+              docs_url=None if settings.environment == "production" else "/api/docs",
+              openapi_url=None if settings.environment == "production" else "/api/openapi.json",
               description="Self-hosted POS exception reporting and transaction-linked video for multi-site retail.")
 app.add_middleware(CORSMiddleware, allow_origins=[], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 

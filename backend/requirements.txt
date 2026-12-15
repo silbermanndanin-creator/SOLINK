@@ -12,5 +12,6 @@ cryptography==44.0.0
 python-multipart==0.0.19
 redis==5.2.1
 celery==5.4.0
-tzdata
+tzdata==2026.6
+httpx==0.28.1
 email-validator==2.2.0

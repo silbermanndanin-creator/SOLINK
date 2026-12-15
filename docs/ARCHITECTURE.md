@@ -1,0 +1,107 @@
+# Architecture
+
+## Deployment model
+
+StoreVision runs as an **edge stack** per site or per group of sites (one Docker Compose deployment). Cameras, NVRs and POS
+data sources stay on the store LAN; only the web UI is published, and only behind TLS / VPN / an outbound tunnel.
+
+```
+ Store LAN                                    StoreVision host (Docker Compose)
+ ┌──────────────┐  CSV drop / webhook /     ┌───────────────────────────────────────────────────────┐
+ │ POS / back   │  REST pull / RO SQL ─────▶│ api (FastAPI)  ─┬─ PostgreSQL 16 (all state, UTC)       │
+ │ office       │                           │   │  ▲          ├─ Redis (rate limits, Celery broker)   │
+ └──────────────┘                           │   ▼  │          └─ /data volume (imports, clips*)       │
+ ┌──────────────┐  RTSP (Phase 2, pulled    │ worker / beat (Celery): imports, rule evaluation,      │
+ │ IP cameras / │  by MediaMTX relay) ─────▶│   notifications, scheduled reports, retention          │
+ │ NVR          │                           │ mediamtx* (RTSP→WebRTC/HLS, recording, playback)       │
+ └──────────────┘                           │ web (Next.js) ◀── browser over HTTPS (reverse proxy)   │
+                                            └───────────────────────────────────────────────────────┘
+ * Phase 2
+```
+
+## Components
+
+| Component | Tech | Responsibility |
+|---|---|---|
+| `web` | Next.js 15, React 19, Tailwind, Recharts | UI. Server proxies `/api/*` to `api`, so the browser only ever talks to one origin (cookies are `SameSite=Lax`, `HttpOnly`). |
+| `api` | FastAPI, SQLAlchemy 2, pydantic 2 | Auth, RBAC, all business logic, import pipeline, rule engine, playback resolution, reports. |
+| `worker` | Celery 5 | Long imports, scheduled folder/REST sync, rule evaluation, notification delivery, report emails, retention. In dev/tests tasks run eagerly in-process. |
+| `beat` | Celery beat | Schedules (folder scan, evaluation sweep, reports, retention). |
+| `db` | PostgreSQL 16 | System of record. Append-only triggers on event, review and audit tables. |
+| `redis` | Valkey 8 (Redis protocol) | Broker, rate-limit counters. Optional in dev (in-memory fallback). |
+| `mediamtx` (Phase 2) | MediaMTX (MIT) | RTSP ingest from cameras, WebRTC/HLS to browsers, segment recording, playback API; StoreVision issues short-lived JWTs it validates. |
+
+## POS pipeline
+
+```
+source rows ──▶ RawPosRecord (sha256 row hash, dedupe per integration, kept separate & unmodified)
+            ──▶ RowMapper (mapping config: columns, timezone, date format, amount unit, event value map)
+            ──▶ CanonicalEvent[] (vendor neutral; derived events flagged, never invented)
+            ──▶ TransactionEvent (append-only, dedupe_key unique)
+            ──▶ project_transactions(): recompute Transaction state from all its events (order independent)
+            ──▶ rules.evaluate_range(): ExceptionEvent (dedupe key, cooldown, score breakdown)
+            ──▶ notifications (recent events only, deduplicated per rule+location+cooldown bucket)
+```
+
+Key properties:
+- **Idempotent.** Re-importing the same file or replaying a webhook creates no new events (row hash + event dedupe key).
+- **Order independent.** Events can arrive late or out of order; the transaction is recomputed from the full event set.
+- **Honest about gaps.** Integrations declare capabilities (`deletion_events`, `void_events`, …). Rules that need missing
+  capabilities are reported as *unavailable*, and a final-only export (completed sales only) produces an explicit warning.
+
+## Time model
+
+Every POS event carries four times:
+
+| Field | Meaning |
+|---|---|
+| `source_event_time_raw` | The exact string from the source, for audit |
+| `source_event_time` | Parsed and converted to UTC using the location's IANA timezone, **per the POS clock** |
+| `ingested_at` | When StoreVision received it |
+| `normalized_event_time` | `source_event_time + register clock offset` at ingestion (for analytics) |
+
+Daylight saving: non-existent local times (spring forward) are rejected as row errors; ambiguous times (fall back) default to
+the earlier instant and set `time_ambiguous`, which lowers sync confidence.
+
+**Playback** does not trust `normalized_event_time`. It recomputes at view time:
+
+```
+seek = source_event_time + register.clock_offset_seconds (current, median of last 10 calibrations)
+                         + register_camera_mapping.camera_offset_seconds
+window = [seek − pre_seconds (default 30), seek + post_seconds (default 60)]
+```
+
+so a new calibration immediately corrects every historical event. Sync confidence is **high** (calibrated, consistent, recent),
+**medium** (samples disagree by > 5 s, calibration > 30 days old, or footage gaps) or **low** (never calibrated or DST-ambiguous).
+Coverage is computed from recorded `video_segments`; missing footage is reported explicitly with the gap ranges — it is never
+papered over.
+
+## Rule engine
+
+Rules are JSON (validated by strict pydantic models, unknown keys rejected):
+
+- `source`: `events` (POS events), `reconciliation` (cash counts) or `exceptions` (patterns across prior exceptions)
+- `event_types`, nested `and`/`or` `conditions` over whitelisted fields, optional `aggregate` (`group_by`, `window_minutes`, `min_count`)
+- `scope` (locations, registers), `schedule` (days/hours), `requires` (POS capabilities)
+
+Each hit stores a **score breakdown** (base severity + itemised adjustments, 0–100) and **data completeness**. The score ranks
+events for review only; it is explicitly not an assessment of any person. A dry-run endpoint evaluates a draft rule over a date
+range without saving anything.
+
+## Security architecture
+
+See [SECURITY.md](SECURITY.md). In short: Argon2id passwords, optional TOTP MFA, opaque session tokens (hashed in DB) in an
+`HttpOnly` cookie with double-submit CSRF, bearer tokens for API clients, permission-based RBAC with per-location scoping,
+organisation isolation at query level (out-of-scope → 404), Fernet-encrypted integration/camera credentials, log redaction,
+append-only audit log.
+
+## Key decisions
+
+| Decision | Why |
+|---|---|
+| Integer cents everywhere | Required: no floating-point money. GST derived as `round_half_up(gross / 11)` only when the POS doesn't supply it, and labelled as derived. |
+| Append-only events + projection | Evidence integrity: the raw history is never rewritten; corrections are new events. |
+| Calibration applied at view time | Clock corrections fix history retroactively without mutating stored evidence. |
+| Capability gating | Prevents silent false negatives when a POS export lacks the data a rule needs. |
+| Single-origin proxy | No CORS, cookies never cross origins, camera hosts never exposed to the browser. |
+| MediaMTX for video (Phase 2) | MIT-licensed, maintained, supports RTSP→WebRTC/HLS, recording, playback and JWT auth, avoiding a custom media server. |

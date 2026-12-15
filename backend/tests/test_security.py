@@ -56,6 +56,13 @@ def test_login_lockout_and_audit(world, client, db):
         assert client.post("/api/auth/login", json={"email": world.mgr_email, "password": "wrong-password"}).status_code == 401
     assert client.post("/api/auth/login", json={"email": world.mgr_email, "password": PASSWORD}).status_code == 423
     assert db.scalar(select(AuditLog).where(AuditLog.action == "auth.login_failed", AuditLog.organisation_id == world.org.id))
+    # an owner can unlock by resetting the password; the new password works and the secret is not audited
+    uid = next(u["id"] for u in client.get("/api/users", headers=world.h).json() if u["email"] == world.mgr_email)
+    assert client.patch(f"/api/users/{uid}", headers=world.h, json={"new_password": "short"}).status_code == 422
+    assert client.patch(f"/api/users/{uid}", headers=world.h, json={"new_password": "Brand-New-Pass-42"}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": world.mgr_email, "password": "Brand-New-Pass-42"}).status_code == 200
+    entry = db.scalars(select(AuditLog).where(AuditLog.action == "user.updated", AuditLog.entity_id == str(uid))).all()[-1]
+    assert entry.details.get("login_reset") is True and "Brand-New-Pass-42" not in str(entry.details)
 
 
 def test_camera_credentials_never_returned(world, client, db):
@@ -80,8 +87,13 @@ def test_secrets_redacted_from_logs():  # AT17
     logger.propagate = False
     logger.error("connecting to rtsp://admin:SuperSecret99@10.0.0.5/cam password=hunter2 Authorization: Bearer abc.def.ghi")
     logger.error("card %s", "4111111111111111")
+    logger.error("login password=%s", "Tr0ub4dor")
+    access = logging.getLogger("uvicorn.access.sv-test")
+    access.addHandler(h)
+    access.propagate = False
+    access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1", "GET", "/media/x?token=eyJ.abc.def", "1.1", 200)
     out = stream.getvalue()
-    for secret in ("SuperSecret99", "hunter2", "abc.def.ghi", "4111111111111111"):
+    for secret in ("SuperSecret99", "hunter2", "abc.def.ghi", "4111111111111111", "Tr0ub4dor", "eyJ.abc.def"):
         assert secret not in out
     assert "rtsp://***:***@10.0.0.5" in out
     assert redact('{"api_key": "k-123"}') == '{"api_key": "***"}'
@@ -124,3 +136,25 @@ def test_mfa_enrolment_and_login(world, client):
                                              "totp_code": pyotp.TOTP(secret).now()})
     assert r.status_code == 200
     client.cookies.clear()
+
+
+def test_production_rejects_placeholder_secrets():
+    import base64
+    import os
+
+    import pytest
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    good = dict(environment="production", secret_key="x" * 40, cookie_secure=True,
+                credential_encryption_key=base64.urlsafe_b64encode(os.urandom(32)).decode(),
+                database_url="postgresql+psycopg://storevision:Long-Random-Pw@db:5432/storevision")
+    Settings(**good)  # valid production config starts
+    for bad in ({"secret_key": "change-me-at-least-32-random-characters"},
+                {"credential_encryption_key": ""},
+                {"database_url": "postgresql+psycopg://storevision:storevision@db/storevision"},
+                {"cookie_secure": False}):
+        with pytest.raises(ValidationError):
+            Settings(**{**good, **bad})
+    Settings(environment="development")  # dev defaults remain usable

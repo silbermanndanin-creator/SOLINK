@@ -20,11 +20,18 @@ def redact(text: str) -> str:
 class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            msg = record.getMessage()
-        except Exception:  # pragma: no cover
+            full = record.getMessage()
+        except Exception:  # pragma: no cover - malformed record, leave it alone
             return True
-        record.msg = redact(msg)
-        record.args = ()
+        cleaned = redact(full)
+        if cleaned == full:
+            return True
+        if record.name.startswith("uvicorn.access") and isinstance(record.args, tuple):
+            # uvicorn's access formatter unpacks record.args, so redact per argument
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        else:
+            record.msg = cleaned
+            record.args = ()
         return True
 
 

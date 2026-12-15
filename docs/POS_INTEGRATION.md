@@ -1,0 +1,120 @@
+# POS integration
+
+StoreVision does **not** assume any POS vendor and does not ship vendor-specific connectors. It ingests data through generic,
+read-only adapters and maps it into one canonical event model. **It never writes to a POS.**
+
+The POS used by the initial deployment is not yet known. Until its real export or API is examined, use the CSV wizard or the
+webhook/REST adapters. Vendor adapters will be written only against documented interfaces the owner is authorised to use.
+
+## Adapters
+
+| Kind | How data arrives | Config keys |
+|---|---|---|
+| `csv` | Manual upload through the 4-step wizard | `mapping` |
+| `folder` | Scheduled scan of a read-only folder (e.g. nightly export dropped by back-office software) | `folder_path`, `pattern` (default `*.csv`), `mapping` |
+| `webhook` | POS or middleware POSTs signed JSON to StoreVision | `mapping`; secret generated in the UI and shown once |
+| `rest` | StoreVision polls a JSON HTTP API (generic pagination) | `base_url`, `path`, `records_path`, `since_param`, `cursor_param`, `next_cursor_path`, `max_pages`, `auth_header`, `auth_prefix`; secret encrypted |
+| `database` | Read-only SQL query against a replica/reporting DB | `query` (single `SELECT`, run in a `READ ONLY` transaction), connection URL encrypted |
+| `simulator` | Demo data only | — |
+
+All adapters implement `test_connection`, `historical_import`, `incremental_sync` and yield **source rows**; mapping is shared.
+
+## Pipeline guarantees
+
+1. Each source row is stored unmodified in `raw_pos_records` with a SHA-256 hash. The same row from the same integration is
+   ignored on re-import, so retries and overlapping exports are safe.
+2. Rows are mapped to **canonical events** (`created`, `item_added`, `item_voided`, `completed`, `voided`, `deleted`,
+   `refunded`, `discount_applied`, `modified`, `drawer_open`, `no_sale`).
+3. Events are appended to `transaction_events` (append-only). Each has a dedupe key, so replays create nothing new.
+4. The transaction is recomputed from all its events, so late or out-of-order events are handled.
+5. Rows that fail validation are reported with line number and reason and do not block the rest of the file
+   (job status `completed_with_errors`). Jobs can be retried.
+
+**Derived events.** Two events may be derived from the fields of a real record, flagged `derived=true`:
+an `item_voided` from a row whose "deleted line item" column is truthy, and a `discount_applied` from a completed record
+carrying a discount amount. Nothing else is inferred; a missing event is never fabricated.
+
+## Export modes and capabilities
+
+Each integration declares an **export mode**:
+
+- `event_stream`: the source provides lifecycle events (creation, line changes, deletions, voids…)
+- `final_only`: the source provides only final completed records
+
+> **Final-only warning.** *This source only provides final transaction records. Deleted orders, removed line items and other
+> historical changes made before completion may NOT be detectable.* StoreVision shows this warning on the integration and
+> import, and disables the rules that depend on lifecycle events.
+
+Each integration also declares **capabilities**: `completed_transactions`, `line_items`, `deletion_events`, `void_events`,
+`line_void_events`, `refund_events`, `discount_events`, `drawer_events`, `manager_auth`, `operator_ids`, `reconciliation`,
+`modification_events`. Every rule lists the capabilities it requires; the rules page shows which are unavailable and why.
+
+## CSV mapping wizard
+
+1. **Upload**: CSV (UTF-8, header row). StoreVision shows the columns, a 20-row preview and a suggested mapping based on column names.
+2. **Map columns** to target fields:
+
+| Target field | Notes |
+|---|---|
+| `transaction_id` | **Required.** Unique within the source |
+| `order_id` | Ticket / order number |
+| `location_id` | Matched to the location *code*; or set a default location |
+| `register_id` | Matched to the register code; unknown codes create an unmapped register (no video until linked) |
+| `operator_id`, `manager_authorization` | Staff identifiers as the POS provides them (store IDs, not names, where possible) |
+| `event_type` | If present, the file is treated as an event stream. Values are mapped with a built-in dictionary (e.g. `VOID`, `Cancelled` → `voided`; `No Sale` → `no_sale`; `Item Deleted` → `item_voided`) plus your overrides |
+| `status` | For final-only files |
+| `created_time`, `completed_time`, `event_time` | Local times in the location's timezone, or ISO-8601 with offset |
+| `payment_method` | Card words (EFTPOS, Visa, tap…) normalise to `card`, cash to `cash`, else `other`/`mixed` |
+| `gross_amount`, `net_amount`, `gst_amount`, `discount_amount`, `refund_amount`, `cash_received`, `change_given` | Dollars (`19.70`, `$1,234.50`) or cents; floats and sub-cent values are rejected |
+| `product_name`, `product_quantity`, `product_amount`, `product_sku` | Line items, one per row; repeated transaction rows are merged |
+| `deleted_line_item`, `void_reason`, `refund_reason`, `discount_reason`, `discount_type`, `drawer_event` | Optional detail |
+
+3. **Settings**: timezone (default `Australia/Sydney`), date format (auto-detects ISO-8601 (with or without offset), `DD/MM/YYYY HH:MM[:SS]`
+   and its 12-hour `AM/PM` form; set an explicit `strftime` format if ambiguous), DST ambiguity policy, amount unit, event value overrides.
+4. **Validate** (dry run with errors per line) then **Import**.
+
+A sample file is in [`docs/samples/pos-event-stream-sample.csv`](samples/pos-event-stream-sample.csv): T1 is a completed
+cash sale, T2 is a cash order created then deleted (triggers rule A), T3 is a card sale.
+
+GST: if the POS provides GST it is used as is. If not, StoreVision can display `gross / 11` rounded half-up, **labelled as derived**
+— this is only correct when every item is GST-taxable, which is not true for some food items.
+
+## Webhook format
+
+```
+POST /api/webhooks/pos/{integration_id}
+Content-Type: application/json
+X-StoreVision-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>." + raw body)>
+
+{"records": [ {"txn": "T9", "event": "COMPLETED", "time": "2026-03-03T12:01:00+11:00", "total": "19.70", ...} ]}
+```
+
+- Records are flat objects using **your** field names; the integration's mapping converts them, exactly as for CSV.
+- Signatures older or newer than 300 seconds are rejected (replay protection); bodies over 5 MB are rejected.
+- Duplicate deliveries are harmless (row hash + event dedupe).
+- Response: `{"job_id", "status", "rows_imported", "rows_duplicate", "rows_failed", "events_created"}`.
+
+Example signer (Python):
+
+```python
+import hashlib, hmac, json, time, urllib.request
+body = json.dumps({"records": records}).encode()
+t = int(time.time())
+sig = hmac.new(SECRET.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+req = urllib.request.Request(URL, body, {"Content-Type": "application/json", "X-StoreVision-Signature": f"t={t},v1={sig}"})
+urllib.request.urlopen(req)
+```
+
+## Simulator
+
+`app/seed/simulator.py` generates an event-stream CSV for a quick-service chicken shop (menu, lunch/dinner peaks, cash 5-cent
+rounding, catering orders, and controlled rates of deleted orders, voids, refunds, discounts and no-sales, plus one operator
+with an elevated anomaly rate). It goes through the **same** CSV mapping and ingestion path as real data.
+
+## Information needed from the store
+
+- POS brand, version and whether it has a documented export or API (and the terms of use)
+- A sample export covering a day with known voids/deletions/refunds (with employee data minimised)
+- Whether deleted orders and line-item removals are exported at all — this decides which rules can work
+- Register / terminal identifiers and which camera covers each
+- How end-of-shift cash counts are recorded

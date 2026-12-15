@@ -1,0 +1,137 @@
+# Deployment
+
+> Before connecting StoreVision to a real POS or cameras, read [COMPLIANCE.md](COMPLIANCE.md) and get authorisation from the
+> business owner. StoreVision only *reads* from POS and cameras; never change live POS or NVR configuration for it.
+
+## Requirements
+
+| | Pilot (1–3 stores, Phase 1) | With recording (Phase 2, 6 cameras × 30 days) |
+|---|---|---|
+| CPU | 2 vCPU | 4+ cores (no transcoding if cameras emit H.264) |
+| RAM | 4 GB | 8 GB |
+| Disk | 20 GB SSD | ~1.5–3 TB for 6 × 1080p H.264 at 2–4 Mbit/s for 30 days, plus 20 GB SSD for the DB |
+| OS | Linux with Docker Engine 24+ and Compose v2 | same, on the store LAN |
+
+## Docker Compose (production)
+
+```bash
+git clone <your fork> storevision && cd storevision
+cp .env.example .env
+./scripts/generate-secrets.sh
+```
+
+Paste the generated values into `.env`, keep `SV_ENVIRONMENT=production` and `SV_COOKIE_SECURE=true`. Then:
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose ps
+```
+
+```bash
+docker compose exec -it api python -m app.cli create-org --name "Acme Chicken" --slug acme \
+  --email owner@example.com --admin-name "Owner Name" --location-code PAR --location-name "Parramatta"
+```
+
+The API refuses to start in production with placeholder secrets, a non-Fernet encryption key, the default DB password or
+insecure cookies. Migrations run automatically when the `api` container starts.
+
+### TLS and remote access
+
+`web` binds to `127.0.0.1:3000` by default. Expose it through one of:
+- a reverse proxy on the host with a real certificate (example Caddyfile below),
+- a VPN (WireGuard/Tailscale) to the host,
+- an outbound tunnel (e.g. Cloudflare Tunnel) with access policies.
+
+```
+storevision.example.com {
+    reverse_proxy 127.0.0.1:3000 {
+        header_up X-Forwarded-For {remote_host}
+    }
+}
+```
+
+The proxy must overwrite `X-Forwarded-For` as above (the API uses it for per-IP rate limiting). Never expose `api`, `db`, `redis`, cameras or the NVR to the internet.
+
+### POS file drops
+
+Mount the folder your back-office software exports to by setting `SV_IMPORT_FOLDER` in `.env` (mounted read-only at
+`/pos-drop`), then create a **Folder** integration with `folder_path=/pos-drop`. The worker scans it every 5 minutes;
+files already imported are skipped by content hash.
+
+### Demo mode
+
+Set `SV_DEMO_MODE=true`, restart, then load the demonstration data:
+
+```bash
+docker compose exec api python -m app.cli seed-demo
+```
+
+Demo data is clearly labelled in the UI and can be reset from Settings. Disable demo mode for real deployments.
+
+## Local development
+
+Prerequisites: PostgreSQL 16, Redis/Valkey (optional), Python 3.12+, Node 22.
+
+```bash
+./scripts/dev-setup.sh
+```
+
+Create the `storevision` role and the `storevision` and `storevision_test` databases as printed, then:
+
+```bash
+./scripts/dev-run.sh
+```
+
+This applies migrations, seeds demo data if absent, and starts the API on :8000 and Next.js dev on :3000 with Celery tasks
+run in-process (`SV_TASKS_EAGER=true`).
+
+## Backups
+
+```bash
+./scripts/backup.sh /var/backups/storevision
+```
+
+Writes a `pg_dump` custom-format file and a tarball of the `/data` volume, each with a `.sha256`. Set `BACKUP_GPG_RECIPIENT`
+to encrypt them. Run nightly from cron and copy off-site. **Back up `SV_CREDENTIAL_ENCRYPTION_KEY` separately** — without it,
+stored camera/POS credentials cannot be decrypted (re-enter them if lost); everything else is unaffected.
+
+Restore (destructive — asks for confirmation):
+
+```bash
+./scripts/restore.sh /var/backups/storevision/storevision-db-<stamp>.dump /var/backups/storevision/storevision-data-<stamp>.tar.gz
+```
+
+Test a restore at least quarterly on a separate host.
+
+## Upgrades
+
+```bash
+./scripts/backup.sh && git pull && docker compose up -d --build
+```
+
+Migrations are forward-only in production; take a backup first. Check `docs/PROGRESS.md` for breaking changes.
+
+## Troubleshooting
+
+| Symptom | Check / fix |
+|---|---|
+| `api` exits with `insecure production configuration` | Regenerate secrets with `scripts/generate-secrets.sh`; ensure `SV_COOKIE_SECURE=true` |
+| `api` exits with `unable to decrypt stored credential` | `SV_CREDENTIAL_ENCRYPTION_KEY` changed. Restore the original key, or re-enter the camera/POS credentials |
+| Login loops back to the login page | Over plain HTTP with `SV_COOKIE_SECURE=true` the browser drops the cookie. Use HTTPS, or set false only for local testing |
+| `403 CSRF token missing` from scripts | Use a bearer token (`POST /api/auth/login` with `issue_bearer: true`) instead of cookies |
+| `429 rate limit exceeded` | Too many requests from one IP; check the proxy sets `X-Forwarded-For` so users aren't sharing one IP |
+| Account locked | Wait 15 minutes, or a user with *users.manage* can use Settings → Users → **Reset password**, which also clears the lockout and signs the user out everywhere |
+| Import `completed_with_errors` | Open the job: each failed row lists the line number and reason (e.g. unparseable time, non-existent DST time, unknown event value). Fix the mapping and retry; already-imported rows are skipped |
+| Imported times are off by 1 h | Check the integration timezone and whether the export already includes an offset; check DST rows flagged ambiguous |
+| Exception rules show "unavailable" | The integration doesn't declare the capability (e.g. `deletion_events`). Only declare capabilities your export really has |
+| Evidence panel says "No camera linked" | Locations → register → Link camera |
+| Evidence panel says "No recorded footage" | Expected in Phase 1 (no recording yet). In Phase 2: check camera health and retention |
+| Sync confidence low | Calibrate the register (CAMERA_SETUP.md §4) |
+| No emails | Set `SV_SMTP_*`; check `docker compose logs worker` for `email not sent` |
+| Folder imports not running | `docker compose logs beat worker`; check `SV_IMPORT_FOLDER` path and file permissions |
+| Check health | `curl -s localhost:3000/api/health` → `{"status":"ok","database":true,...}` |
+
+Logs: `docker compose logs -f api worker`. Logs are redacted for credentials and card-like numbers.

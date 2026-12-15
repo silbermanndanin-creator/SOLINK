@@ -95,21 +95,21 @@ def escalate_unacknowledged(db: Session, *, older_than_minutes: int = 60) -> int
 
 
 def send_email(to: list[str], subject: str, body: str) -> bool:
-    """Send email via SMTP configured with SV_SMTP_* env vars. Returns False (and logs) if not configured."""
-    import os
-    host = os.environ.get("SV_SMTP_HOST")
-    if not host or not to:
+    """Send email via SMTP configured with SV_SMTP_* settings. Returns False (and logs) if not configured."""
+    from app.core.config import get_settings
+    cfg = get_settings()
+    if not cfg.smtp_host or not to:
         log.info("email not sent (SMTP not configured): %s", subject)
         return False
     msg = EmailMessage()
-    msg["From"] = os.environ.get("SV_SMTP_FROM", "storevision@localhost")
+    msg["From"] = cfg.smtp_from or "storevision@localhost"
     msg["To"] = ", ".join(to)
     msg["Subject"] = subject
     msg.set_content(body)
-    with smtplib.SMTP(host, int(os.environ.get("SV_SMTP_PORT", "587")), timeout=15) as s:
-        if os.environ.get("SV_SMTP_STARTTLS", "true").lower() == "true":
+    with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as s:
+        if cfg.smtp_starttls:
             s.starttls()
-        if os.environ.get("SV_SMTP_USER"):
-            s.login(os.environ["SV_SMTP_USER"], os.environ.get("SV_SMTP_PASSWORD", ""))
+        if cfg.smtp_user:
+            s.login(cfg.smtp_user, cfg.smtp_password)
         s.send_message(msg)
     return True

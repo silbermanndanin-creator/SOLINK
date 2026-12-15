@@ -18,3 +18,10 @@ backend/data/
 *.log
 # OS
 .DS_Store
+
+# local runtime state
+dump.rdb
+backups/
+*.tsbuildinfo
+frontend/next-env.d.ts
+e2e-screenshots/
