@@ -83,6 +83,34 @@ def report(location_id: int, date_: date = Query(alias="date"), days: int = Quer
     return rep
 
 
+@router.get("/reports/comparison")
+def comparison(date_: date = Query(alias="date"), days: int = Query(7, ge=1, le=31),
+               format: str = Query("json", pattern="^(json|csv)$"),
+               scope: Scope = Depends(require("reports.view")), db: Session = Depends(get_db)):
+    """Side-by-side figures for every location the user can access. Flagged values are not losses."""
+    from app.services.analytics import location_comparison
+    locs = list(db.scalars(select(Location).where(Location.organisation_id == scope.org_id,
+                                                  scope.loc_filter(Location.id)).order_by(Location.name)))
+    rows = location_comparison(db, scope.org_id, locs, date_, days)
+    audit(db, action="report.generated", org_id=scope.org_id, user_id=scope.user.id, ip=scope.ip,
+          details={"report": "comparison", "date": date_.isoformat(), "days": days, "locations": len(rows)})
+    db.commit()
+    if format == "csv":
+        import csv
+        import io
+        buf = io.StringIO()
+        if rows:
+            w = csv.DictWriter(buf, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        return PlainTextResponse(buf.getvalue(), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="comparison-{date_}.csv"'})
+    return {"date": date_.isoformat(), "days": days, "rows": rows,
+            "labels": {"flagged_value_cents": "Flagged transaction value - under review, not a loss",
+                       "substantiated_loss_cents": "Losses recorded on exception reviews by authorised reviewers",
+                       "case_substantiated_loss_cents": "Losses recorded on resolved investigations"}}
+
+
 @router.get("/report-schedules")
 def list_schedules(scope: Scope = Depends(require("reports.view")), db: Session = Depends(get_db)):
     return [{"id": s.id, "location_id": s.location_id, "report_type": s.report_type, "frequency": s.frequency,

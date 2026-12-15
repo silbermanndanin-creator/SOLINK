@@ -7,6 +7,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\g<scheme>***:***@"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1***"),
     (re.compile(r"(?i)(password|passwd|pwd|secret|token|api[_-]?key|authorization)(\"?\s*[:=]\s*\"?)(?!\*\*\*)(?!bearer\s)([^\s\",&]+)"), r"\1\2***"),
+    # evidence share-link tokens travel in the URL path
+    (re.compile(r"(/share/evidence/)[A-Za-z0-9_-]+"), r"\1***"),
     (re.compile(r"\b\d{13,19}\b"), "[REDACTED-PAN]"),  # possible card numbers
 ]
 

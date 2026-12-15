@@ -19,6 +19,9 @@ x-api-env: &api-env
   SV_SMTP_USER: ${SV_SMTP_USER:-}
   SV_SMTP_PASSWORD: ${SV_SMTP_PASSWORD:-}
   SV_SMTP_FROM: ${SV_SMTP_FROM:-}
+  # Evidence share links
+  SV_PUBLIC_BASE_URL: ${SV_PUBLIC_BASE_URL:-}
+  SV_SHARE_LINK_MAX_HOURS: ${SV_SHARE_LINK_MAX_HOURS:-168}
   # Video relay (MediaMTX). Reached only on the internal network; browsers get video through the API.
   SV_MEDIA_RELAY_API_URL: http://mediamtx:9997
   SV_MEDIA_RELAY_HLS_URL: http://mediamtx:8888

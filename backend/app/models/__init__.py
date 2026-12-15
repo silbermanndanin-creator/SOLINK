@@ -5,5 +5,5 @@ from app.models.video import (Camera, CameraHealthEvent, CameraStream, CameraZon
 from app.models.pos import (CashDrawerEvent, Discount, Payment, PosImportJob, PosIntegration,  # noqa: F401
                             RawPosRecord, ReconciliationRecord, Refund, Transaction, TransactionEvent, TransactionItem)
 from app.models.exceptions import ExceptionEvent, ExceptionReview, ExceptionRule  # noqa: F401
-from app.models.cases import EvidenceExport, Investigation, InvestigationEvidence, InvestigationNote  # noqa: F401
+from app.models.cases import EvidenceExport, EvidenceShareLink, Investigation, InvestigationEvidence, InvestigationNote  # noqa: F401
 from app.models.ops import AuditLog, Notification, ReportSchedule, RetentionPolicy, SavedSearch  # noqa: F401

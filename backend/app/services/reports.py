@@ -31,7 +31,11 @@ def render_text(rep: dict) -> str:
     lines += ["", "SUSPICIOUS ACTIVITY (not losses):",
               f"  Flagged transaction value: {format_aud(rep['suspicious_activity']['flagged_value_cents'])}",
               "VERIFIED LOSSES (recorded by authorised reviewers):",
-              f"  Substantiated losses: {format_aud(rep['verified_losses']['substantiated_loss_cents'])}", "",
+              f"  Substantiated losses (exception reviews): {format_aud(rep['verified_losses']['substantiated_loss_cents'])}",
+              f"  Substantiated losses (resolved investigations): "
+              f"{format_aud(rep['investigations']['case_substantiated_loss_cents'])}", "",
+              f"Investigations: {rep['investigations']['opened']} opened, {rep['investigations']['resolved']} resolved, "
+              f"{rep['investigations']['open_at_report_time']} open", "",
               "Camera availability:"]
     for c in rep["camera_availability"]:
         up = "no data" if c["uptime_fraction"] is None else f"{c['uptime_fraction'] * 100:.1f}%"

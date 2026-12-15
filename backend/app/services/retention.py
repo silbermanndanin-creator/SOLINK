@@ -45,7 +45,8 @@ def enforce_org(db: Session, org_id: int) -> dict:
                 n += 1
         elif p.data_type == "clips":
             for clip in db.scalars(select(SavedClip).where(SavedClip.organisation_id == org_id,
-                                                           SavedClip.retain_until.is_not(None), SavedClip.retain_until < now)):
+                                                           SavedClip.retain_until.is_not(None), SavedClip.retain_until < now,
+                                                           SavedClip.retention_hold.is_(False))):
                 if clip.file_path:
                     Path(clip.file_path).unlink(missing_ok=True)
                 clip.file_path, clip.status = None, "expired"

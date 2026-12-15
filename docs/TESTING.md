@@ -32,10 +32,27 @@ End-to-end smoke test (needs a running stack with demo data, `playwright` and Ch
 cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/smoke.js /tmp/sv-shots
 ```
 
-It logs in as the demo owner, opens all 13 pages, opens a transaction with the keyboard and an exception, and fails on any
+Investigations end-to-end check (no relay needed). Give it an exception whose location has a ready saved clip; the
+clip can be made with FFmpeg as in `tests/test_investigations.py::_make_clip`. It covers starting a case from the
+exception, adding a note and a clip, drawing a redaction region, exporting a package, creating a passcode share link,
+downloading it anonymously (a wrong passcode first), resolving with a finding, and the Reports comparison. It also checks
+the package contents.
+
+```bash
+cd frontend && SV_BASE_URL=http://localhost:3000 SV_E2E_EXCEPTION_ID=<id> node e2e/investigations.js /tmp/sv-shots
+```
+
+The smoke test logs in as the demo owner, opens all 13 pages, opens a transaction with the keyboard and an exception, and fails on any
 browser console error or API response ≥ 400.
 
-## Latest results (2026-12-15, Phase 2)
+## Latest results (2026-12-15, Phase 3)
+
+- Backend: **70 passed** with MediaMTX v1.22.1 and FFmpeg; without a relay, 59 passed and 11 skipped
+- Frontend: `tsc --noEmit` clean; `next build` succeeds (16 routes, including the public share page)
+- E2E smoke: passed. Investigations E2E (`e2e/investigations.js`): passed. The shared and the directly downloaded
+  package were byte-identical, and all 10 files matched their manifest SHA-256.
+
+## Phase 2 results (2026-12-15)
 
 - Backend: **60 passed** with MediaMTX v1.22.1 and FFmpeg; without a relay, 49 passed and 11 skipped (pytest 8.3.4, PostgreSQL 16)
 - Frontend: `tsc --noEmit` clean; `next build` succeeds (15 routes)
@@ -55,6 +72,7 @@ browser console error or API response ≥ 400.
 | `test_money_time.py` | Cent parsing (floats and sub-cent rejected), GST half-up, AUD formatting, Sydney DST start gap (rejected) and end overlap (flagged), AU date formats, 23/25-hour local days |
 | `test_pos_import.py` | Import, idempotent re-import, deletion event preserved, append-only trigger, deleted cash order → exception, separate time fields, bad rows reported (never fabricated), final-only warning + rule gating, DST ambiguity flag, CSV preview mapping |
 | `test_rules_and_review.py` | Exception dedupe on re-evaluation, aggregate rules fire once per window, trading hours, custom rule creation + strict validation (422), review workflow permissions and notes, normalised rates |
+| `test_investigations.py` | AT8 (case with a transaction, exception and clip; exception moves to under investigation; assignee notified), evidence must match the case's location and the user's scope, notes append-only (DB trigger), findings need authority + summary and reopening needs a reason, retention holds follow open cases and are released on close, package contents and per-file SHA-256 (tampered clip → 409), share links (passcode, failures auto-revoke, download limit, expiry, revoke, token redacted from logs, unredacted acknowledgement), redacted derivative (audio removed, original unchanged, redacted-only package), demo cases visible, comparison report scoped with case losses separate |
 | `test_video_sync.py` | Exception links to the register's cameras, seek uses register + camera offsets and calibration, missing/partial footage reported with gaps, unmapped register |
 | `test_security.py` | Location permissions, cross-tenant 404s, CSRF, lockout + audit, camera credentials never returned, log redaction (incl. format args and access logs), audit scrubbing, webhook signatures/replay/dedupe, TOTP MFA, production secret guard |
 | `test_media.py` (real relay) | Recording indexed (UTC segments, ffprobe durations) and audio stripped, camera password never in relay-facing responses/logs, health online, live HLS proxy requires a token for that camera and rewrites playlists, playback window enforced + coverage, MP4 export + manifest (AT9), audio needs legal acknowledgement, disconnected camera → offline + notification (AT14), export across a recording gap, relay restart → paths restored and recording resumes, idempotent reconcile (AT15), retention deletes expired segment files but keeps held ones |
@@ -72,8 +90,8 @@ browser console error or API response ≥ 400.
 | 5 | Link the exception to the correct register camera | ✅ Pass | `test_exception_links_register_cameras` |
 | 6 | Seek playback to the calibrated event timestamp | ✅ Pass (seek computation; evidence player seeks real footage, checked in media E2E) | `test_seek_uses_calibrated_offsets`, `e2e/media.js` |
 | 7 | Detect and clearly report missing footage | ✅ Pass | `test_missing_and_partial_footage_reported` + UI state |
-| 8 | Create an investigation and attach evidence | ⏳ Phase 3 (tables exist; API/UI not built) | — |
-| 9 | Export a valid MP4 clip and evidence manifest | ✅ Pass (single clip + manifest; multi-file evidence package is Phase 3) | `test_clip_export_and_manifest`, `test_clip_across_recording_gap` |
+| 8 | Create an investigation and attach evidence | ✅ Pass | `test_create_investigation_and_attach_evidence`, `e2e/investigations.js` |
+| 9 | Export a valid MP4 clip and evidence manifest | ✅ Pass (clip + manifest; evidence packages with per-file SHA-256 in Phase 3) | `test_clip_export_and_manifest`, `test_clip_across_recording_gap` |
 | 10 | Enforce location-based permissions | ✅ Pass | `test_location_permissions` |
 | 11 | Prevent cross-tenant data access | ✅ Pass | `test_cross_tenant_isolation` |
 | 12 | Handle Sydney DST transitions | ✅ Pass | `test_dst_*`, `test_local_day_lengths_across_dst`, `test_ambiguous_dst_time_flagged` |

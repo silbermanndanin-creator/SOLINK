@@ -10,6 +10,9 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
   - `app/services/` playback sync, media relay (`media.py`: MediaMTX paths, segment index, health), analytics, notifications, reports, retention, audit
   - `app/seed/` demo simulator (`simulator.py`) and demo org (`demo.py`)
   - `app/api/media.py` video sessions/tokens, HLS + playback proxy, clip export + manifest
+  - `app/api/investigations.py` + `services/investigations.py` cases, evidence links, findings, retention holds (`refresh_holds`)
+  - `app/api/evidence.py` + `services/evidence.py` evidence zip packages, share links (public `/api/share/evidence/{token}`);
+    `services/redaction.py` FFmpeg blur/box derivatives (originals never modified)
   - `tests/` pytest against real PostgreSQL (`storevision_test`, schema recreated per run); `test_media.py` needs a real
     `mediamtx` (set `SV_TEST_MEDIAMTX_BIN`) + ffmpeg, else skips
 - `frontend/` Next.js 15 app router, Tailwind, hand-written shadcn-style UI in `components/ui`. `/api/*` is proxied to the backend.
@@ -24,7 +27,7 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 ## Non-negotiable rules (from the product brief)
 - Money: integer cents only (`core/money.py`). Never floats.
 - Time: store UTC; keep source raw time, source time, ingestion time and normalised time separately. Display Australia/Sydney.
-- `transaction_events`, `audit_logs`, `exception_reviews` are append-only (DB trigger). Purges need `SET LOCAL storevision.allow_purge='on'`.
+- `transaction_events`, `audit_logs`, `exception_reviews`, `investigation_notes` are append-only (DB trigger). Purges need `SET LOCAL storevision.allow_purge='on'`.
 - Never fabricate POS events. Derived events must come from fields of a real record and set `derived=True`.
 - Exceptions are prompts for review, never findings. Never call flagged value "loss". No employee guilt scores. Adverse status requires `exceptions.finalize` permission + notes.
 - No facial recognition, biometrics, emotion recognition, cross-camera identity, or default audio.
@@ -34,6 +37,8 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - Ask the user before connecting to production systems, importing real employee data, incurring costs or exposing services.
 
 ## Gotchas
+- Sessions use `autoflush=False`: flush before queries that must see pending changes (e.g. `refresh_holds`).
+- Evidence manifests are hashed once written; add fields before writing, never after.
 - MediaMTX: `/get` on the playback server stops at the first recording gap, so play/export span by span (`relay_spans`).
   Its API echoes durations in Go format (`60s` → `1m0s`, `0s` → `""`); `_norm` compares them, otherwise every reconcile
   replaces (restarts) camera paths. Pass span starts with microseconds; rounding down to ms lands before the recording (404).

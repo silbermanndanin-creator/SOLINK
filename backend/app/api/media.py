@@ -34,7 +34,7 @@ from app.services.audit import audit
 from app.services.playback import coverage
 
 router = APIRouter(prefix="/api/media", tags=["video"])
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$")
 
 
@@ -233,6 +233,9 @@ def clip_out(c: SavedClip, cam: Camera | None = None) -> dict:
             "status": c.status, "reason": c.reason, "sha256": c.sha256, "size_bytes": c.size_bytes,
             "manifest_sha256": c.manifest_sha256, "transaction_id": c.transaction_id,
             "exception_id": c.exception_event_id, "retain_until": iso(c.retain_until), "created_at": iso(c.created_at),
+            "is_redacted": c.is_redacted, "derived_from_clip_id": c.derived_from_clip_id, "retention_hold": c.retention_hold,
+            "derivation": ({k: v for k, v in c.derivation.items() if k in ("mode", "regions", "reason", "audio")}
+                           if c.derivation else None),
             "download_url": f"/api/media/clips/{c.id}/download" if c.status == "ready" else None,
             "manifest_url": f"/api/media/clips/{c.id}/manifest" if c.manifest_path else None}
 
@@ -419,6 +422,7 @@ def build_manifest(db: Session, *, scope: Scope, clip: SavedClip, cam: Camera, c
 
 @router.get("/clips")
 def list_clips(camera_id: int | None = None, transaction_id: int | None = None, exception_id: int | None = None,
+               location_id: int | None = None, ready_only: bool = False,
                scope: Scope = Depends(require("video.view")), db: Session = Depends(get_db)):
     q = select(SavedClip, Camera).join(Camera, Camera.id == SavedClip.camera_id).where(
         SavedClip.organisation_id == scope.org_id)
@@ -430,6 +434,10 @@ def list_clips(camera_id: int | None = None, transaction_id: int | None = None, 
         q = q.where(SavedClip.transaction_id == transaction_id)
     if exception_id:
         q = q.where(SavedClip.exception_event_id == exception_id)
+    if location_id:
+        q = q.where(Camera.location_id == location_id)
+    if ready_only:
+        q = q.where(SavedClip.status == "ready")
     return [clip_out(c, cam) for c, cam in db.execute(q.order_by(SavedClip.created_at.desc()).limit(200))]
 
 

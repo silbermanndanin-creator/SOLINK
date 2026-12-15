@@ -1,11 +1,51 @@
 # Progress
 
-_Last updated: 2026-12-15 — end of Phase 2._
+_Last updated: 2026-12-15 — end of Phase 3._
 
 ## Current state
 
-**Phases 1 and 2 are complete and validated.** Phase 3 (investigations and evidence packages) has not started. Branch:
-`claude/happy-cannon-5psyxz`. Phase 1 was merged to `main` in PR #1.
+**Phases 1, 2 and 3 are complete and validated.** Phase 4 (on-premises computer vision) has not started. Branch:
+`claude/happy-cannon-5psyxz`. Phase 1 merged in PR #1, Phase 2 in PR #2.
+
+### Phase 3 — implemented and tested
+- **Cases** (`/api/investigations`, Investigations page): reference `INV-YYYY-NNNNN`; title, description, priority,
+  location, assignee (only active users with `investigations.view` and access to the location; they are notified).
+  - Evidence: transactions, exceptions and saved clips from the case's location, added from the case or with
+    *Add to investigation* on the transaction and exception panes. Linking an unreviewed exception records a review
+    moving it to *under investigation*. Removal keeps the link with who, when and a reason.
+  - Notes are append-only (DB trigger).
+  - Status: open ⇄ in review → resolved → closed, with reopening. Resolving needs a finding (legitimate, operational
+    error, substantiated policy breach, insufficient evidence) and a summary; a breach finding needs
+    `exceptions.finalize`; a substantiated loss can only be recorded with it. Reopening needs a reason.
+  - History (chain of custody) from the audit log, shown in the case and copied into packages.
+- **Retention holds**: clips, their originals, segments overlapping them and segments in linked transactions' evidence
+  windows are held while a case is open, in review or resolved; released on close. Retention skips held clips.
+- **Evidence packages**: zip with case.json, POS transactions and every event timestamp (raw, source, ingested,
+  normalised; CSV too), exceptions with review history, camera details, original and/or redacted clips with their
+  manifests, notes (optional), chain of custody, README and a manifest with SHA-256 for every file. Clip hashes are
+  verified first (mismatch → 409, audited). Redacted-only packages are possible. The export purpose is recorded.
+- **Share links**: expiring (≤ 168 h), download-limited (≤ 20), optional Argon2 passcode (5 failures revoke), revocable;
+  the token is stored hashed and shown once; unredacted footage needs an acknowledgement; public page
+  `/share/evidence/<token>` with per-IP rate limit; every download audited; token redacted from logs.
+- **Redaction**: draw rectangles on a clip, blur or solid box, with a reason → new clip (H.264, audio removed) with a
+  derivative manifest pointing at the original and its SHA-256. The original is never changed.
+- **Reports**: investigation summary in daily and weekly reports (case losses separate from exception losses);
+  location comparison across accessible locations (`/api/reports/comparison`, JSON or CSV, on the Reports page).
+- Notifications, dedupe, cooldown, acknowledgement, escalation and scheduled daily and weekly reports existed from
+  Phase 1; Phase 3 adds case-assignment notifications.
+- Migration `0005` (new columns, `evidence_share_links`, notes trigger). Version 0.3.0.
+
+### Phase 3 test results
+- `pytest` with a real relay: **70 passed**; without: 59 passed, 11 skipped. 10 new tests in `test_investigations.py`.
+- `tsc --noEmit` clean; `next build` OK (16 routes).
+- `e2e/investigations.js` passed against the demo org (case from an exception, note, clip, redaction drawn in the
+  browser, package, share link with wrong then right passcode, anonymous download, finding, reports). The shared zip was
+  identical to the direct download and all 10 manifest hashes verified. `e2e/smoke.js` passed.
+- **Acceptance test 8 now passes. All 17 acceptance tests pass.**
+
+### Phase 3 bugs found and fixed
+- Holds were not released on close (session autoflush is off). `refresh_holds` now flushes first.
+- The export purpose was only in the audit log; it is now in the manifest too.
 
 ### Phase 2 — implemented and tested
 - **Relay:** MediaMTX v1.22.1 (`deploy/mediamtx/mediamtx.yml`):
@@ -103,9 +143,13 @@ _Last updated: 2026-12-15 — end of Phase 2._
 - The newest ~60 s of footage may not be in the DB index yet, so the evidence panel coverage lags slightly. Playback and
   export ask the relay directly and are not affected.
 - Joined clips play back to back across gaps; the gaps are documented in the manifest (`clip_layout`) and not padded.
-- Clips can be exported per camera; multi-file evidence packages with chain of custody are Phase 3.
 - The demo has no historical footage. Demo cameras record a test pattern from the moment the relay starts.
-- Investigations: tables exist, no API/UI (Phase 3). Demo seed creates two sample investigations that are not yet visible.
+- Redaction is manual: rectangles apply to the whole clip (no time ranges or tracking) and there is **no automatic face
+  blurring**, which needs a detector (Phase 4). Redacted copies are re-encoded, so they are not bit-identical to the source.
+- No PDF reports or case summaries; packages are zip + JSON/CSV. Evidence is stored on local disk, not object storage
+  with object lock.
+- Share links only work for recipients who can reach the web app (see DEPLOYMENT.md); nothing is exposed by default.
+- No per-user notification preferences or webhook notification channel.
 - No CSP header yet; no SSO; no frontend unit tests.
 - Date inputs use the browser's locale format (e.g. mm/dd/yyyy in an en-US browser); displayed dates are always en-AU.
 - Exceptions table becomes cramped when the review pane is open on narrow screens.
@@ -118,11 +162,10 @@ _Last updated: 2026-12-15 — end of Phase 2._
 - Legal review per COMPLIANCE.md before any real deployment
 - Explicit authorisation before connecting to production POS/cameras or importing real employee data
 
-## Next steps (Phase 3 — investigations & evidence)
-1. Investigations API/UI: create, assign, link transactions, exceptions and clips, notes, status, outcome (AT8).
-2. Evidence package: zip of clips, receipt, event log, review history and manifest with per-file SHA-256 and a
-   chain-of-custody log. Automatic retention holds on linked clips and segments.
-3. Notification preferences/escalation, report builder, scheduled PDFs, multi-location comparisons.
-4. APP 12/13 access/correction request workflow; surveillance-notice tracking per location.
-5. Still outstanding from earlier phases: run Compose on a Docker host (relay image included); test with the real
-   cameras/NVR once their details are provided and use is authorised.
+## Next steps (Phase 4 — on-premises computer vision, opt-in)
+1. Licence review of the runtime (ONNX Runtime) and detection models before including them.
+2. Motion search on recordings; anonymous person/vehicle detection on sub-streams; people counting, queue length,
+   after-hours presence alerts. Optional automatic face blurring for redaction, built on the same detector.
+3. Hard exclusions remain: no facial recognition, biometrics, emotion recognition, cross-camera identity or person scores.
+4. Still outstanding: PDF case summaries, APP 12/13 request workflow, surveillance-notice tracking; run Compose on a
+   Docker host; test with real cameras/NVR and POS once details are provided and use is authorised.
