@@ -8,16 +8,18 @@ Architecture, authentication (MFA, RBAC, location scoping), database + migration
 REST, read-only SQL), transaction explorer, rule engine A–O + rule builder, exception review, dashboard, alerts, reports,
 retention, audit, transaction↔camera mapping and calibration (metadata), demonstration environment.
 
-## Phase 2 — Video
-- MediaMTX service in Compose; camera onboarding pushes paths to MediaMTX via its Control API (credentials server-side only)
-- Live view (WebRTC, HLS fallback) with short-lived JWTs per camera
-- Continuous recording (fMP4 segments) indexed into `video_segments`; storage-aware retention
-- Playback timeline with gaps, transaction and exception markers; the existing evidence panel plays real footage
-- MP4 clip export (FFmpeg remux, no re-encode) with SHA-256
-- Camera health monitor: RTSP probe, frame freshness, recording-gap detection, offline alerts (AT14)
-- Restart recovery test for api/worker/relay (AT15)
-- Optional ONVIF discovery and stream URI lookup
-- Calibration UI from the video player ("this is the moment")
+## Phase 2 — Video ✅ (complete, see PROGRESS.md)
+MediaMTX relay in Compose; camera onboarding pushes relay paths through its Control API (credentials server-side only);
+audio stripped by default; live HLS grid through the API with per-camera short-lived tokens; continuous fMP4 recording
+indexed into `video_segments` with retention on real files; playback timeline with gaps and exception markers; evidence
+player with calibrate-from-player; MP4 clip export (stream copy) with SHA-256 manifest; camera health monitor with offline
+alerts (AT14); relay restart recovery (AT15).
+
+Deferred from Phase 2:
+- WebRTC low-latency live view (HLS only today, ~2–6 s latency)
+- ONVIF discovery / stream URI lookup
+- Main/sub-stream selection per view (the relay records and serves the camera's `main` stream)
+- H.265 → H.264 transcoding for browsers without HEVC support
 
 ## Phase 3 — Investigations & evidence
 - Investigations API/UI: link transactions, exceptions and clips; notes; assignment; status; outcome (AT8)

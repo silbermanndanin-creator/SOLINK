@@ -1,3 +1,4 @@
+import logging
 from datetime import date, datetime
 from urllib.parse import urlsplit, urlunsplit
 
@@ -17,6 +18,7 @@ from app.models import (Camera, CameraHealthEvent, CameraStream, ClockCalibratio
 from app.services.audit import audit
 from app.services.playback import add_calibration, calibration_stats
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["locations"])
 
 
@@ -224,21 +226,24 @@ def _strip_credentials(url: str) -> str:
     return urlunsplit((p.scheme, netloc, p.path, p.query, ""))
 
 
-def cam_out(db: Session, c: Camera) -> dict:
+def cam_out(db: Session, c: Camera, *, show_urls: bool = False) -> dict:
     streams = list(db.scalars(select(CameraStream).where(CameraStream.camera_id == c.id)))
     return {"id": c.id, "location_id": c.location_id, "name": c.name, "description": c.description, "area": c.area,
             "manufacturer": c.manufacturer, "model": c.model, "source_type": c.source_type, "status": c.status,
-            "recording_enabled": c.recording_enabled, "audio_enabled": c.audio_enabled,
+            "enabled": c.enabled, "recording_enabled": c.recording_enabled, "audio_enabled": c.audio_enabled,
             "last_seen_at": iso(c.last_seen_at), "is_demo": c.is_demo, "has_credentials": bool(c.username_enc),
-            # Stream URLs are returned without credentials; host shown for identification only.
-            "streams": [{"kind": s.kind, "url": decrypt_secret(s.url_enc), "codec": s.codec, "width": s.width,
+            # Stream URLs never include credentials, and are shown only to users who manage cameras.
+            "streams": [{"kind": s.kind, "url": decrypt_secret(s.url_enc) if show_urls else None, "codec": s.codec,
+                         "width": s.width,
                          "height": s.height, "fps": s.fps} for s in streams]}
 
 
 @router.get("/cameras")
 def list_cameras(location_id: int | None = None, scope: Scope = Depends(require("cameras.view")), db: Session = Depends(get_db)):
     loc_ids = resolve_location_ids(scope, db, location_id)
-    return [cam_out(db, c) for c in db.scalars(select(Camera).where(Camera.location_id.in_(loc_ids)).order_by(Camera.name))]
+    show = scope.can("cameras.manage")
+    return [cam_out(db, c, show_urls=show)
+            for c in db.scalars(select(Camera).where(Camera.location_id.in_(loc_ids)).order_by(Camera.name))]
 
 
 class StreamIn(BaseModel):
@@ -285,7 +290,68 @@ def create_camera(body: CameraIn, scope: Scope = Depends(require("cameras.manage
     audit(db, action="camera.created", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera", entity_id=c.id,
           ip=scope.ip, details={"name": c.name})
     db.commit()
-    return cam_out(db, c)
+    _relay_sync(db)
+    return cam_out(db, c, show_urls=True)
+
+
+def _relay_sync(db: Session) -> None:
+    """Best effort: push camera changes to the video relay now (the worker also reconciles every minute)."""
+    from app.core.config import get_settings
+    from app.services.media import RelayError, reconcile_paths
+    if not get_settings().media_enabled:
+        return
+    try:
+        reconcile_paths(db)
+    except (RelayError, ValueError) as exc:
+        log.warning("relay sync failed: %s", exc)
+
+
+class CameraPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    area: str | None = None
+    description: str | None = None
+    enabled: bool | None = None
+    recording_enabled: bool | None = None
+    audio_enabled: bool | None = None
+    # Required to turn audio on: recording conversations can be unlawful (e.g. NSW Surveillance Devices Act 2007).
+    audio_legal_acknowledgement: bool = False
+    username: str | None = None
+    password: str | None = None
+    streams: list[StreamIn] | None = None
+
+
+@router.patch("/cameras/{cid}")
+def patch_camera(cid: int, body: CameraPatch, scope: Scope = Depends(require("cameras.manage")),
+                 db: Session = Depends(get_db)):
+    c = db.get(Camera, cid)
+    scope.check_object(c)
+    changes = body.model_dump(exclude_none=True, exclude={"password", "username", "streams", "audio_legal_acknowledgement"})
+    if body.audio_enabled and not c.audio_enabled and not body.audio_legal_acknowledgement:
+        raise HTTPException(422, "Enabling audio requires confirming you have legal advice that recording audio at "
+                                 "this location is lawful (audio_legal_acknowledgement).")
+    for k, v in changes.items():
+        setattr(c, k, v)
+    if body.username is not None:
+        c.username_enc = encrypt_secret(body.username)
+        c.password_enc = encrypt_secret(body.password)
+        changes["credentials"] = "updated"
+    if body.streams is not None:
+        for old in db.scalars(select(CameraStream).where(CameraStream.camera_id == c.id)):
+            db.delete(old)
+        db.flush()
+        for st in body.streams:
+            db.add(CameraStream(camera_id=c.id, kind=st.kind, url_enc=encrypt_secret(_strip_credentials(st.url)),
+                                codec=st.codec, width=st.width, height=st.height, fps=st.fps))
+        changes["streams"] = "updated"
+    if body.enabled is False:
+        c.status = "disabled"
+    elif body.enabled and c.status == "disabled":
+        c.status = "unknown"
+    audit(db, action="camera.updated", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera", entity_id=c.id,
+          ip=scope.ip, details=changes)
+    db.commit()
+    _relay_sync(db)
+    return cam_out(db, c, show_urls=True)
 
 
 @router.get("/cameras/{cid}/health")

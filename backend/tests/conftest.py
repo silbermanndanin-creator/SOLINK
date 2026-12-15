@@ -15,6 +15,29 @@ os.environ["SV_SECRET_KEY"] = "test-secret-key-0123456789"
 os.environ["SV_LOGIN_RATE_LIMIT_PER_MINUTE"] = "1000"
 os.environ["SV_API_RATE_LIMIT_PER_MINUTE"] = "100000"
 
+# ---- video relay for media tests: a real MediaMTX binary (SV_TEST_MEDIAMTX_BIN or `mediamtx` on PATH) + FFmpeg
+import shutil as _shutil  # noqa: E402
+import socket as _socket  # noqa: E402
+
+
+def _free_port() -> int:
+    with _socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+MEDIAMTX_BIN = os.environ.get("SV_TEST_MEDIAMTX_BIN") or _shutil.which("mediamtx")
+RELAY = None
+if MEDIAMTX_BIN and _shutil.which("ffmpeg"):
+    RELAY = {"api": _free_port(), "hls": _free_port(), "playback": _free_port(), "rtsp": _free_port(),
+             "password": "relay-test-password-0123", "recordings": tempfile.mkdtemp(prefix="sv-rec-")}
+    os.environ.update({
+        "SV_MEDIA_RELAY_API_URL": f"http://127.0.0.1:{RELAY['api']}",
+        "SV_MEDIA_RELAY_HLS_URL": f"http://127.0.0.1:{RELAY['hls']}",
+        "SV_MEDIA_RELAY_PLAYBACK_URL": f"http://127.0.0.1:{RELAY['playback']}",
+        "SV_MEDIA_RELAY_PASSWORD": RELAY["password"], "SV_RECORDINGS_DIR": RELAY["recordings"],
+        "SV_RECORD_SEGMENT_SECONDS": "4", "SV_CAMERA_OFFLINE_AFTER_SECONDS": "12"})
+
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402

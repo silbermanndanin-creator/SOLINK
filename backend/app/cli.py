@@ -23,6 +23,8 @@ def main(argv=None) -> int:
     o.add_argument("--location-code", required=True)
     o.add_argument("--location-name", required=True)
     sub.add_parser("enforce-retention")
+    m = sub.add_parser("media-maintenance", help="sync camera paths to the relay, index recordings, check health")
+    m.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
     a = p.parse_args(argv)
     if a.cmd == "init-reference":
         from app.seed.bootstrap import ensure_reference_data
@@ -46,6 +48,17 @@ def main(argv=None) -> int:
         from app.services.retention import enforce_all
         with SessionLocal() as db:
             print(json.dumps(enforce_all(db), default=str))
+    elif a.cmd == "media-maintenance":
+        import time
+
+        from app.services.media import run_maintenance
+        while True:
+            with SessionLocal() as db:
+                print(json.dumps(run_maintenance(db), default=str), flush=True)
+                db.commit()
+            if a.loop <= 0:
+                break
+            time.sleep(a.loop)
     return 0
 
 

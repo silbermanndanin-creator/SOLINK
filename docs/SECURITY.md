@@ -35,10 +35,28 @@ scope return **404** (not 403), so their existence isn't revealed. Covered by ac
 - Logs pass through a redaction filter (URL userinfo, `password=`/`token=`/`api_key=` values, bearer tokens, 13–19-digit
   numbers that could be card numbers). Covered by acceptance test 17.
 
-## Media (Phase 2 design)
+## Media
 
-Browsers will receive only short-lived (5 min), single-camera, signed tokens for the MediaMTX relay; RTSP URLs and camera
-credentials never leave the server. Token issuance/verification exists in `core/security.py` and is unit-tested.
+- The MediaMTX relay is on the internal Compose network only and needs a password (`SV_MEDIA_RELAY_PASSWORD`, at least
+  16 characters, enforced in production). Only local processes inside the relay container may publish, restricted by
+  IP to 127.0.0.1.
+- Browsers never see RTSP URLs, camera credentials or the relay. `POST /api/media/cameras/{id}/session` needs
+  `video.view` and location scope. It returns a signed token for **one camera**:
+  - it lasts `SV_MEDIA_TOKEN_TTL_SECONDS` (default 300 s);
+  - it is of kind live or playback;
+  - for playback, it covers **one time window** of at most 6 hours.
+- The API proxies HLS and fMP4 only for that camera and window. It rewrites playlist URIs to carry the token. Requests
+  with a path outside a strict allow-list pattern are rejected.
+- Credentials are decrypted only to build the relay path's source URL. They are URL-encoded, and URLs containing `$` or
+  whitespace are rejected, so the relay cannot expand or split them. Credentials are excluded from API responses, and
+  stream URLs (without userinfo) are shown only to `cameras.manage`. Tests check that the camera password never
+  appears in responses or logs.
+- Audited:
+  - live view (`video.live_viewed`) and playback (`video.playback_viewed`), with an optional purpose;
+  - clip export (`video.exported`, with SHA-256) and download;
+  - camera changes (`camera.updated`).
+- Clips are stored under `/data/clips/<org>` with a SHA-256 for the MP4 and for its manifest. Retention follows the
+  `clips` policy, and evidence holds are respected.
 
 ## Data protection
 

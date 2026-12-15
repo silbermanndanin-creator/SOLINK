@@ -19,6 +19,12 @@ x-api-env: &api-env
   SV_SMTP_USER: ${SV_SMTP_USER:-}
   SV_SMTP_PASSWORD: ${SV_SMTP_PASSWORD:-}
   SV_SMTP_FROM: ${SV_SMTP_FROM:-}
+  # Video relay (MediaMTX). Reached only on the internal network; browsers get video through the API.
+  SV_MEDIA_RELAY_API_URL: http://mediamtx:9997
+  SV_MEDIA_RELAY_HLS_URL: http://mediamtx:8888
+  SV_MEDIA_RELAY_PLAYBACK_URL: http://mediamtx:9996
+  SV_MEDIA_RELAY_PASSWORD: ${SV_MEDIA_RELAY_PASSWORD:?set SV_MEDIA_RELAY_PASSWORD}
+  SV_RECORDINGS_DIR: /recordings
 
 services:
   db:
@@ -40,12 +46,31 @@ services:
     volumes: [redisdata:/data]
     networks: [internal]
 
+  recordings-init:
+    # One-shot: give the shared recordings volume to the non-root uid used by mediamtx, api and worker.
+    image: busybox:1.37
+    command: ["sh", "-c", "chown -R 10001:10001 /recordings"]
+    volumes: [recordings:/recordings]
+    network_mode: none
+
+  mediamtx:
+    # MediaMTX (MIT) with FFmpeg: pulls RTSP cameras, strips audio, records fMP4 segments, serves HLS/playback.
+    # No ports are published; cameras are reached outbound from this container.
+    image: bluenviron/mediamtx:1.22.1-ffmpeg
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      MTX_AUTHINTERNALUSERS_0_PASS: ${SV_MEDIA_RELAY_PASSWORD:?set SV_MEDIA_RELAY_PASSWORD}
+    volumes: ["./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro", "recordings:/recordings"]
+    depends_on: { recordings-init: { condition: service_completed_successfully } }
+    networks: [internal]
+
   api:
     build: ./backend
     restart: unless-stopped
     environment: *api-env
-    volumes: [appdata:/data, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
-    depends_on: { db: { condition: service_healthy }, redis: { condition: service_started } }
+    volumes: [appdata:/data, recordings:/recordings, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
+    depends_on: { db: { condition: service_healthy }, redis: { condition: service_started }, mediamtx: { condition: service_started } }
     networks: [internal]
 
   worker:
@@ -53,7 +78,7 @@ services:
     restart: unless-stopped
     environment: *api-env
     command: ["celery", "-A", "app.workers.celery_app.celery", "worker", "--loglevel=INFO", "--concurrency=2"]
-    volumes: [appdata:/data, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
+    volumes: [appdata:/data, recordings:/recordings, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
     depends_on: [api]
     networks: [internal]
 
@@ -73,5 +98,5 @@ services:
     depends_on: [api]
     networks: [internal]
 
-volumes: { pgdata: {}, redisdata: {}, appdata: {} }
+volumes: { pgdata: {}, redisdata: {}, appdata: {}, recordings: {} }
 networks: { internal: {} }

@@ -43,6 +43,8 @@ def configure_logging(level: str = "INFO") -> None:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         handler.addFilter(RedactingFilter())
         root.handlers = [handler]
+    # httpx logs every request URL at INFO (relay calls per HLS segment); keep only warnings and errors.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     for name in ("uvicorn", "uvicorn.access", "uvicorn.error", "celery"):
         lg = logging.getLogger(name)
         lg.addFilter(RedactingFilter())

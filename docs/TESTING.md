@@ -10,6 +10,22 @@ Runs the backend suite (pytest) and the frontend type-check. Backend tests need 
 database owned by `storevision`; the test session **drops and recreates its `public` schema** and runs all Alembic migrations,
 so tests also verify the migrations. Override with `SV_TEST_DATABASE_URL`. Redis is optional (the rate limiter falls back to memory).
 
+**Video tests** run against a real MediaMTX relay and FFmpeg when both are available. Put `mediamtx` on `PATH`, or set
+`SV_TEST_MEDIAMTX_BIN=/path/to/mediamtx`; `ffmpeg`/`ffprobe` must be on `PATH`. The tests pick free ports, record into a
+temporary directory with 4-second segments, and stop the relay afterwards. Without a relay they are skipped, and the
+reason is shown.
+
+```bash
+SV_TEST_MEDIAMTX_BIN=/opt/mediamtx/mediamtx backend/.venv/bin/pytest -q backend/tests/test_media.py
+```
+
+Media end-to-end check: needs a running stack with the relay configured and demo data. It covers live tiles playing,
+recorded playback and clip export.
+
+```bash
+cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/media.js /tmp/sv-shots
+```
+
 End-to-end smoke test (needs a running stack with demo data, `playwright` and Chromium):
 
 ```bash
@@ -19,11 +35,17 @@ cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/smoke.js /tmp/sv-shots
 It logs in as the demo owner, opens all 13 pages, opens a transaction with the keyboard and an exception, and fails on any
 browser console error or API response ≥ 400.
 
-## Latest results (2026-12-15)
+## Latest results (2026-12-15, Phase 2)
 
-- Backend: **45 passed** (pytest 8.3.4, PostgreSQL 16)
+- Backend: **60 passed** with MediaMTX v1.22.1 and FFmpeg; without a relay, 49 passed and 11 skipped (pytest 8.3.4, PostgreSQL 16)
 - Frontend: `tsc --noEmit` clean; `next build` succeeds (15 routes)
 - E2E smoke: passed, no console or API errors
+- Media E2E (`e2e/media.js`) against a local relay with the 6 demo cameras:
+  - 4 live HLS tiles play;
+  - recorded playback crosses a recording gap, which the player shows;
+  - clip export joins the parts and states the gap;
+  - the transaction evidence player seeks and saves a clip;
+  - no API errors.
 - Demo seed: 67,958 source rows → 18,855 transactions → 1,027 exceptions across 2 stores / 30 days in ~73 s
 
 ## Suites
@@ -35,6 +57,8 @@ browser console error or API response ≥ 400.
 | `test_rules_and_review.py` | Exception dedupe on re-evaluation, aggregate rules fire once per window, trading hours, custom rule creation + strict validation (422), review workflow permissions and notes, normalised rates |
 | `test_video_sync.py` | Exception links to the register's cameras, seek uses register + camera offsets and calibration, missing/partial footage reported with gaps, unmapped register |
 | `test_security.py` | Location permissions, cross-tenant 404s, CSRF, lockout + audit, camera credentials never returned, log redaction (incl. format args and access logs), audit scrubbing, webhook signatures/replay/dedupe, TOTP MFA, production secret guard |
+| `test_media.py` (real relay) | Recording indexed (UTC segments, ffprobe durations) and audio stripped, camera password never in relay-facing responses/logs, health online, live HLS proxy requires a token for that camera and rewrites playlists, playback window enforced + coverage, MP4 export + manifest (AT9), audio needs legal acknowledgement, disconnected camera → offline + notification (AT14), export across a recording gap, relay restart → paths restored and recording resumes, idempotent reconcile (AT15), retention deletes expired segment files but keeps held ones |
+| `test_media_units.py` | Segment file-name parsing, playlist token rewriting, RTSP credential encoding and URL rejection, relay config diffing |
 | `test_reports_retention.py` | Daily exception report totals match the database; retention purges only expired, unheld data |
 
 ## Acceptance tests (brief §17)
@@ -46,16 +70,16 @@ browser console error or API response ≥ 400.
 | 3 | Preserve a transaction's subsequent deletion event | ✅ Pass | `test_deletion_event_preserved`, `test_event_log_is_append_only` |
 | 4 | Trigger an exception from a deleted cash order | ✅ Pass | `test_deleted_cash_order_raises_exception` |
 | 5 | Link the exception to the correct register camera | ✅ Pass | `test_exception_links_register_cameras` |
-| 6 | Seek playback to the calibrated event timestamp | ✅ Pass (seek computation; actual video playback is Phase 2) | `test_seek_uses_calibrated_offsets` |
+| 6 | Seek playback to the calibrated event timestamp | ✅ Pass (seek computation; evidence player seeks real footage, checked in media E2E) | `test_seek_uses_calibrated_offsets`, `e2e/media.js` |
 | 7 | Detect and clearly report missing footage | ✅ Pass | `test_missing_and_partial_footage_reported` + UI state |
 | 8 | Create an investigation and attach evidence | ⏳ Phase 3 (tables exist; API/UI not built) | — |
-| 9 | Export a valid MP4 clip and evidence manifest | ⏳ Phase 2/3 | — |
+| 9 | Export a valid MP4 clip and evidence manifest | ✅ Pass (single clip + manifest; multi-file evidence package is Phase 3) | `test_clip_export_and_manifest`, `test_clip_across_recording_gap` |
 | 10 | Enforce location-based permissions | ✅ Pass | `test_location_permissions` |
 | 11 | Prevent cross-tenant data access | ✅ Pass | `test_cross_tenant_isolation` |
 | 12 | Handle Sydney DST transitions | ✅ Pass | `test_dst_*`, `test_local_day_lengths_across_dst`, `test_ambiguous_dst_time_flagged` |
 | 13 | Accurate daily exception report | ✅ Pass | `test_daily_exception_report_accuracy` |
-| 14 | Detect a disconnected camera | ⏳ Phase 2 (health events stored/displayed; no active probe yet) | — |
-| 15 | Recover after service restart | ⚠️ Partial: state is fully in PostgreSQL and imports are idempotent/retryable; no automated restart test yet. Media relay recovery is Phase 2 | — |
+| 14 | Detect a disconnected camera | ✅ Pass | `test_disconnected_camera_detected` |
+| 15 | Recover after service restart | ✅ Pass for the media relay (paths restored, recording resumes, no duplicate segments); API/worker hold no state outside PostgreSQL/Valkey and imports are idempotent | `test_recovers_after_relay_restart` |
 | 16 | Enforce configured retention rules | ✅ Pass | `test_retention_enforced` |
 | 17 | Prevent secrets from appearing in logs | ✅ Pass | `test_secrets_redacted_from_logs`, `test_audit_details_are_scrubbed` |
 
@@ -64,6 +88,8 @@ Also required by the brief: timezone handling ✅, currency calculations ✅, ex
 ## Not yet automated
 
 - Frontend unit/component tests (only type-check + E2E smoke)
-- Docker Compose build/run (Docker is unavailable in the development container — see PROGRESS.md)
+- Docker Compose build/run, including the `bluenviron/mediamtx:1.22.1-ffmpeg` image (Docker is unavailable in the development container, see PROGRESS.md)
+- Real IP cameras/NVRs (tests use FFmpeg publishers with H.264 + AAC as stand-ins)
+- Browsers other than Chromium; Safari's native-HLS path
 - Celery worker/beat in non-eager mode
 - Load testing beyond the 30-day demo dataset

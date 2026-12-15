@@ -10,5 +10,12 @@ if [[ "${SEED:-auto}" == "always" ]] || ! PGPASSWORD=storevision psql -h localho
 fi
 (cd backend && .venv/bin/uvicorn app.main:app --port 8000) &
 API=$!
-trap 'kill $API' EXIT
+PIDS="$API"
+# With a video relay configured (SV_MEDIA_RELAY_API_URL, see docs/CAMERA_SETUP.md) and no Celery beat in dev,
+# run the camera/recording maintenance loop here.
+if [[ -n "${SV_MEDIA_RELAY_API_URL:-}" ]]; then
+  (cd backend && .venv/bin/python -m app.cli media-maintenance --loop 30 >/dev/null) &
+  PIDS="$PIDS $!"
+fi
+trap 'kill $PIDS' EXIT
 (cd frontend && SV_API_URL=http://localhost:8000 npm run dev)

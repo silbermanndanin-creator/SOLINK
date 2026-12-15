@@ -113,7 +113,8 @@ function ExceptionPane({ id, tz, canReview, canFinalize, onClose, onChanged }:
           {x.missing_data.length > 0 && <div className="rounded-md bg-warning/10 p-2 text-xs text-warning"><b>Data limitations:</b> {x.missing_data.join("; ")}</div>}
           {d.data.transaction && <Link className="text-xs text-primary" href={`/transactions?q=${d.data.transaction.external_id}`}>Open transaction {d.data.transaction.external_id}</Link>}
           <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Linked footage</h4>
-            {d.data.video ? <VideoEvidence video={d.data.video} tz={tz} /> : <p className="text-xs text-muted-foreground">No register-linked event.</p>}</section>
+            {d.data.video ? <VideoEvidence video={d.data.video} tz={tz} onChanged={d.reload}
+              context={{ exceptionId: x.id, transactionId: d.data.transaction?.id, eventId: d.data.event?.id }} /> : <p className="text-xs text-muted-foreground">No register-linked event.</p>}</section>
           {tx.data && <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Transaction lifecycle</h4><EventTimeline events={tx.data.events} tz={tz} /></section>}
           <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Review history</h4>
             {d.data.reviews.length === 0 ? <p className="text-xs text-muted-foreground">Not yet reviewed.</p> :

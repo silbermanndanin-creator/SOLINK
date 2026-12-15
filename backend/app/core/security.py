@@ -84,13 +84,13 @@ def verify_totp(secret: str, code: str) -> bool:
 
 # ---- short-lived signed tokens for media access ----
 def issue_media_token(*, org_id: int, user_id: int, camera_id: int, start: datetime, end: datetime,
-                      ttl_seconds: int | None = None) -> str:
+                      ttl_seconds: int | None = None, kind: str = "playback") -> str:
     s = get_settings()
     ttl = ttl_seconds or s.media_token_ttl_seconds
     now = datetime.now(UTC)
     payload = {"sub": str(user_id), "org": org_id, "cam": camera_id, "s": int(start.timestamp()),
                "e": int(end.timestamp()), "iat": int(now.timestamp()),
-               "exp": int((now + timedelta(seconds=ttl)).timestamp()), "typ": "media"}
+               "exp": int((now + timedelta(seconds=ttl)).timestamp()), "typ": "media", "k": kind}
     return jwt.encode(payload, s.secret_key, algorithm="HS256")
 
 

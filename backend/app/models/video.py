@@ -25,6 +25,7 @@ class Camera(Base):
     username_enc: Mapped[str | None] = mapped_column(Text)
     password_enc: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")  # online|offline|unknown
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     recording_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     audio_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # off by default (compliance)
     last_seen_at: Mapped[datetime | None] = tstz()
@@ -115,6 +116,7 @@ class ClockCalibration(Base):
 class VideoSegment(Base):
     __tablename__ = "video_segments"
     __table_args__ = (Index("ix_vseg_cam_range", "camera_id", "start_at", "end_at"),
+                      UniqueConstraint("file_path", name="uq_vseg_file_path"),
                       CheckConstraint("end_at > start_at", name="ck_vseg_range"))
     id: Mapped[int] = pk()
     organisation_id: Mapped[int] = org_fk()
@@ -124,6 +126,7 @@ class VideoSegment(Base):
     file_path: Mapped[str] = mapped_column(Text, nullable=False)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     sha256: Mapped[str | None] = mapped_column(String(64))
+    complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     retention_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -158,6 +161,12 @@ class SavedClip(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     derived_from_clip_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("saved_clips.id", ondelete="SET NULL"))
     is_redacted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    duration_seconds: Mapped[float | None] = mapped_column(Float)
+    manifest_path: Mapped[str | None] = mapped_column(Text)
+    manifest_sha256: Mapped[str | None] = mapped_column(String(64))
+    transaction_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transactions.id", ondelete="SET NULL"))
+    exception_event_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("exception_events.id", ondelete="SET NULL"))
+    title: Mapped[str | None] = mapped_column(String(200))
     retain_until: Mapped[datetime | None] = tstz()  # NULL = preserved indefinitely (legal hold)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = created_at_col()

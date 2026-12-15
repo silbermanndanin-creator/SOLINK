@@ -22,6 +22,12 @@ export default function Locations() {
   const [mapFor, setMapFor] = useState<any>(null);
   const [calFor, setCalFor] = useState<any>(null);
   const [addCam, setAddCam] = useState(false);
+  const [camErr, setCamErr] = useState<string | null>(null);
+  const patchCam = async (id: number, body: Record<string, unknown>) => {
+    setCamErr(null);
+    try { await api(`/api/cameras/${id}`, { method: "PATCH", json: body }); cams.reload(); }
+    catch (e: any) { setCamErr(e.message); }
+  };
   return (
     <div>
       <PageHeader title="Locations" description="Stores, POS registers, cameras and the register-to-camera links used for evidence playback." />
@@ -43,13 +49,21 @@ export default function Locations() {
                 <TD className="space-x-2 whitespace-nowrap">{can("cameras.manage") && <><Button size="sm" variant="outline" onClick={() => setMapFor(r)}>Link camera</Button>
                   <Button size="sm" variant="outline" onClick={() => setCalFor(r)}>Calibrate</Button></>}</TD></TR>)}</TBody></Table>)}</CardContent></Card>
         {can("cameras.view") && <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle>Cameras</CardTitle>
-          <CardDescription>Credentials are encrypted at rest and never returned. Live streaming and recording arrive in Phase 2.</CardDescription></div>
+          <CardDescription>Credentials are encrypted at rest and never returned. Video is relayed and recorded by the media relay; audio is off unless explicitly enabled.</CardDescription></div>
           {can("cameras.manage") && locationId && <Button size="sm" onClick={() => setAddCam(true)}><Plus />Register camera</Button>}</CardHeader>
-          <CardContent className="p-0">{!cams.data ? <Loading /> : <Table><THead><TR><TH>Name</TH><TH>Area</TH><TH>Source</TH><TH>Status</TH><TH>Last seen</TH><TH>Streams</TH><TH>Audio</TH></TR></THead>
+          <CardContent className="p-0">{camErr && <p className="px-4 py-2 text-xs text-destructive">{camErr}</p>}{!cams.data ? <Loading /> : <Table><THead><TR><TH>Name</TH><TH>Area</TH><TH>Source</TH><TH>Status</TH><TH>Last seen</TH><TH>Streams</TH><TH>Recording</TH><TH>Audio</TH>{can("cameras.manage") && <TH />}</TR></THead>
             <TBody>{cams.data.map((c) => <TR key={c.id}><TD>{c.name} {c.is_demo && <Badge variant="demo">Simulated</Badge>}</TD><TD className="text-xs">{label(c.area)}</TD>
               <TD className="text-xs">{c.source_type}</TD><TD><Badge variant={c.status === "online" ? "success" : c.status === "offline" ? "high" : "secondary"}>{label(c.status)}</Badge></TD>
               <TD className="text-xs">{dateTime(c.last_seen_at, tz, false)}</TD><TD className="text-xs">{c.streams.map((s: any) => `${s.kind} ${s.width ?? "?"}×${s.height ?? "?"}`).join(", ")}</TD>
-              <TD className="text-xs">{c.audio_enabled ? "On" : "Off"}</TD></TR>)}</TBody></Table>}</CardContent></Card>}
+              <TD className="text-xs">{c.recording_enabled ? "On" : "Off"}</TD>
+              <TD className="text-xs">{c.audio_enabled ? "On" : "Off"}</TD>
+              {can("cameras.manage") && <TD className="space-x-1 whitespace-nowrap">
+                <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { enabled: !c.enabled })}>{c.enabled ? "Disable" : "Enable"}</Button>
+                <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { recording_enabled: !c.recording_enabled })}>{c.recording_enabled ? "Stop recording" : "Record"}</Button>
+                <Button size="sm" variant="ghost" onClick={() => {
+                  if (c.audio_enabled) return patchCam(c.id, { audio_enabled: false });
+                  if (window.confirm("Recording audio can be unlawful (for example under the NSW Surveillance Devices Act 2007) and needs signage, consent and legal advice. Confirm you have obtained legal advice and that this camera is not in a private area.")) patchCam(c.id, { audio_enabled: true, audio_legal_acknowledgement: true });
+                }}>{c.audio_enabled ? "Audio off" : "Audio on…"}</Button></TD>}</TR>)}</TBody></Table>}</CardContent></Card>}
       </div>
       {mapFor && <MapCamera reg={mapFor} cams={(cams.data ?? []).filter((c) => c.location_id === mapFor.location_id)} onClose={() => setMapFor(null)} onSaved={() => { setMapFor(null); regs.reload(); }} />}
       {calFor && <Calibrate reg={calFor} onClose={() => setCalFor(null)} onSaved={() => { setCalFor(null); regs.reload(); }} />}
