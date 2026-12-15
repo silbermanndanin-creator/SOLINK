@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# Node
+node_modules/
+.next/
+out/
+# Env / secrets
+.env
+.env.*
+!.env.example
+# Runtime data
+data/
+backend/data/
+*.log
+# OS
+.DS_Store
