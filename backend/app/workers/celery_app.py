@@ -12,6 +12,8 @@ celery.conf.update(
     beat_schedule={
         "folder-imports": {"task": "app.workers.tasks.scan_folders", "schedule": 300.0},
         "escalate-notifications": {"task": "app.workers.tasks.escalate", "schedule": 600.0},
+        "media-maintenance": {"task": "app.workers.tasks.media_maintenance", "schedule": 60.0,
+                              "options": {"expires": 55}},
         "retention": {"task": "app.workers.tasks.enforce_retention", "schedule": crontab(minute=17, hour="*/6")},
         "scheduled-reports": {"task": "app.workers.tasks.run_report_schedules", "schedule": crontab(minute=5)},
     },

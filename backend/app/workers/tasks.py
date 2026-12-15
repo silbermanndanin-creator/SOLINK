@@ -49,3 +49,11 @@ def dispatch_import(job_id: int) -> None:
         run_import.apply(args=[job_id])
     else:
         run_import.delay(job_id)
+
+
+@celery.task(soft_time_limit=50, time_limit=55)
+def media_maintenance() -> dict:
+    """Reconcile camera paths on the video relay, index new recordings and update camera health."""
+    from app.services.media import run_maintenance
+    with SessionLocal() as db:
+        return run_maintenance(db)

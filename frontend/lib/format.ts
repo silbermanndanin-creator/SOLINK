@@ -48,3 +48,24 @@ export function addDays(isoDate: string, n: number): string {
 
 export const label = (s: string | null | undefined) =>
   !s ? "—" : s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
+
+/** Convert a wall-clock date ("YYYY-MM-DD") and time ("HH:MM[:SS]") in an IANA zone to a UTC Date. */
+export function zonedToUtc(date: string, time: string, tz = DEFAULT_TZ): Date {
+  const [y, mo, d] = date.split("-").map(Number);
+  const [h, mi, s] = time.split(":").map(Number);
+  const wanted = Date.UTC(y, mo - 1, d, h, mi, s || 0);
+  let guess = wanted;
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-AU", { timeZone: tz, hourCycle: "h23", year: "numeric",
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(new Date(guess)).map((p) => [p.type, p.value]));
+    const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+    guess += wanted - shown;
+  }
+  return new Date(guess);
+}
+
+/** Local "HH:MM:SS" for a UTC instant in a zone. */
+export function localTime(d: Date, tz = DEFAULT_TZ): string {
+  return new Intl.DateTimeFormat("en-AU", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(d);
+}

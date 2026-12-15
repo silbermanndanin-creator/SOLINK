@@ -169,7 +169,8 @@ function TransactionPane({ id, tz, onClose }: { id: number; tz: string; onClose:
       {detail.error ? <div className="p-4"><ErrorState error={detail.error} /></div> : !detail.data ? <Loading /> : (
         <div className="space-y-4 p-4">
           {can("video.view") && <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Linked footage</h4>
-            {video.loading ? <Loading label="Resolving recordings…" /> : video.error ? <ErrorState error={video.error} /> : <VideoEvidence video={video.data} tz={tz} />}</section>}
+            {video.loading ? <Loading label="Resolving recordings…" /> : video.error ? <ErrorState error={video.error} /> : <VideoEvidence video={video.data} tz={tz} onChanged={video.reload}
+              context={{ transactionId: detail.data.transaction.id, eventId: video.data?.event?.id }} />}</section>}
           <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Digital receipt</h4><Receipt data={detail.data} tz={tz} /></section>
           <section><h4 className="mb-2 text-xs font-semibold uppercase text-muted-foreground">Lifecycle events <span className="font-normal normal-case">(select to seek)</span></h4>
             <EventTimeline events={evs} tz={tz} onSelect={setEventId} selected={focus} /></section>

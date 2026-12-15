@@ -7,10 +7,13 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - `backend/` FastAPI + SQLAlchemy 2 + Alembic + Celery. Entry `app/main.py`. CLI `python -m app.cli`.
   - `app/pos/` canonical events, CSV mapping (`mapping.py`), ingestion/projection (`ingest.py`), adapters, importer
   - `app/rules/` rule schema (strict pydantic), built-in rules A–O, evaluation engine
-  - `app/services/` playback sync, analytics, notifications, reports, retention, audit
+  - `app/services/` playback sync, media relay (`media.py`: MediaMTX paths, segment index, health), analytics, notifications, reports, retention, audit
   - `app/seed/` demo simulator (`simulator.py`) and demo org (`demo.py`)
-  - `tests/` pytest against real PostgreSQL (`storevision_test`, schema recreated per run)
+  - `app/api/media.py` video sessions/tokens, HLS + playback proxy, clip export + manifest
+  - `tests/` pytest against real PostgreSQL (`storevision_test`, schema recreated per run); `test_media.py` needs a real
+    `mediamtx` (set `SV_TEST_MEDIAMTX_BIN`) + ffmpeg, else skips
 - `frontend/` Next.js 15 app router, Tailwind, hand-written shadcn-style UI in `components/ui`. `/api/*` is proxied to the backend.
+- `deploy/mediamtx/mediamtx.yml` relay config (paths are added at runtime by the API, `paths: {}`).
 - `docs/` all project documentation. `scripts/` setup, run, test, backup/restore.
 
 ## Commands
@@ -31,6 +34,10 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - Ask the user before connecting to production systems, importing real employee data, incurring costs or exposing services.
 
 ## Gotchas
+- MediaMTX: `/get` on the playback server stops at the first recording gap, so play/export span by span (`relay_spans`).
+  Its API echoes durations in Go format (`60s` → `1m0s`, `0s` → `""`); `_norm` compares them, otherwise every reconcile
+  replaces (restarts) camera paths. Pass span starts with microseconds; rounding down to ms lands before the recording (404).
+- Release downloads from GitHub may be blocked in the dev container; MediaMTX was built from source (tag v1.22.1, Go).
 - Logging redaction (`core/logging.py`) collapses args except for `uvicorn.access` (its formatter unpacks args).
 - `next start` warns under `output: standalone`; use `node .next/standalone/server.js` after copying `.next/static`.
 - Docker is not available in the original dev container, so docker-compose was written but not executed there.

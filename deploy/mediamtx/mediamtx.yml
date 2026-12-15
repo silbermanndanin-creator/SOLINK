@@ -1,0 +1,61 @@
+# MediaMTX configuration for StoreVision (tested with MediaMTX v1.22.1).
+# StoreVision adds one path per camera through the Control API ("cam-<id>"); nothing camera-specific lives here.
+# Only the StoreVision API talks to this server. Do not publish its ports outside the internal network.
+
+logLevel: info
+logDestinations: [stdout]
+
+# --- Authentication -------------------------------------------------------------------------------
+authMethod: internal
+authInternalUsers:
+  # The StoreVision API/worker. Password is injected with MTX_AUTHINTERNALUSERS_0_PASS (= SV_MEDIA_RELAY_PASSWORD).
+  - user: storevision
+    pass: ""
+    ips: []
+    permissions:
+      - action: read
+      - action: playback
+      - action: api
+      - action: metrics
+  # Local FFmpeg re-publishers (audio stripping) inside this container only.
+  - user: any
+    pass:
+    ips: ["127.0.0.1/32", "::1/128"]
+    permissions:
+      - action: publish
+      - action: read
+
+# --- Services ---------------------------------------------------------------------------------------
+api: yes
+apiAddress: :9997
+metrics: no
+pprof: no
+playback: yes
+playbackAddress: :9996
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: no
+srt: no
+webrtc: no
+moq: no
+hls: yes
+hlsAddress: :8888
+hlsVariant: fmp4
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsAlwaysRemux: no
+hlsMuxerCloseAfter: 60s
+
+# --- Defaults for every camera path -----------------------------------------------------------------
+pathDefaults:
+  record: no                      # enabled per camera by StoreVision
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z
+  recordFormat: fmp4
+  recordPartDuration: 1s          # at most ~1 s of footage lost on a crash
+  recordSegmentDuration: 5m
+  recordDeleteAfter: 0s           # deletion is done by StoreVision retention policies (respects holds)
+  sourceOnDemand: no
+  rtspTransport: tcp
+
+paths: {}

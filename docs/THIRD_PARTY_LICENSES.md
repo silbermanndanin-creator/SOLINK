@@ -39,6 +39,7 @@ Licences below were read from installed package metadata (`importlib.metadata`, 
 | clsx / tailwind-merge | 2.1.1 / 2.6.0 | MIT |
 | tailwindcss / postcss / autoprefixer (dev) | 3.4.17 / 8.4.49 / 10.4.20 | MIT |
 | typescript (dev) | 5.7.2 | Apache-2.0 |
+| hls.js | 1.7.5 | Apache-2.0 (read from the package's `package.json` and LICENSE) |
 
 Transitive npm summary (license-checker): MIT 136, ISC 20, Apache-2.0 9, BSD-3-Clause 3, 0BSD 1, CC-BY-4.0 1 (`caniuse-lite`, data),
 LGPL-3.0-or-later 2 (`@img/sharp-libvips-*`, `@img/sharp-wasm32`: optional prebuilt libvips binaries used by Next.js image
@@ -51,7 +52,7 @@ shadcn/ui (MIT); no shadcn source was vendored.
 |---|---|---|
 | PostgreSQL 16 | PostgreSQL Licence | Official image |
 | Valkey 8 (Redis-compatible broker/cache) | BSD-3-Clause | Used instead of Redis ≥ 7.4, which moved to RSALv2/SSPLv1/AGPLv3. The app speaks the Redis protocol, so either works. |
-| MediaMTX (Phase 2) | MIT | Verified from the project repository |
-| FFmpeg (Phase 2) | LGPL-2.1+ (GPL if built with GPL components) | Debian package in the API image; invoked as a separate process |
+| MediaMTX v1.22.1 | MIT | LICENSE read from the project repository at tag v1.22.1. Compose uses the upstream `bluenviron/mediamtx:1.22.1-ffmpeg` image; development tests used a binary built from that tag |
+| FFmpeg | LGPL-2.1+ (GPL when built with libx264, as in the relay image and Debian) | Invoked only as separate processes: Debian package in the API image (ffprobe, clip joining), Alpine package in the relay image (audio stripping, simulated streams via libx264). Not linked into StoreVision |
 | Frigate (optional, Phase 4) | MIT | Verified from the project repository; optional integration only |
 | ONNX Runtime (Phase 4) | MIT (unverified here: site unreachable) | Models must be checked individually — many detector weights (e.g. some YOLO releases) are AGPL-3.0 and are **not** acceptable without review |

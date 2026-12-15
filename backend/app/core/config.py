@@ -38,6 +38,20 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_starttls: bool = True
+    # Video relay (MediaMTX). Empty relay URL disables live/recorded video features.
+    media_relay_api_url: str = ""          # e.g. http://mediamtx:9997
+    media_relay_hls_url: str = ""          # e.g. http://mediamtx:8888
+    media_relay_playback_url: str = ""     # e.g. http://mediamtx:9996
+    media_relay_user: str = "storevision"
+    media_relay_password: str = ""
+    recordings_dir: Path = Path("/recordings")  # same volume MediaMTX records into
+    max_clip_seconds: int = 900
+    record_segment_seconds: int = 300
+    camera_offline_after_seconds: int = 90
+
+    @property
+    def media_enabled(self) -> bool:
+        return bool(self.media_relay_api_url)
 
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":
@@ -54,6 +68,8 @@ class Settings(BaseSettings):
             problems.append("SV_CREDENTIAL_ENCRYPTION_KEY must be a Fernet key (32 url-safe base64-encoded bytes)")
         if "change-me" in self.database_url or ":storevision@" in self.database_url:
             problems.append("SV_DATABASE_URL uses a placeholder/default password")
+        if self.media_relay_api_url and (len(self.media_relay_password) < 16 or "change-me" in self.media_relay_password):
+            problems.append("SV_MEDIA_RELAY_PASSWORD must be a random value of at least 16 characters")
         if not self.cookie_secure:
             problems.append("SV_COOKIE_SECURE must be true in production (serve over HTTPS)")
         if problems:

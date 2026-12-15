@@ -5,7 +5,7 @@
 
 ## Requirements
 
-| | Pilot (1–3 stores, Phase 1) | With recording (Phase 2, 6 cameras × 30 days) |
+| | POS only (1–3 stores) | With recording (6 cameras × 30 days) |
 |---|---|---|
 | CPU | 2 vCPU | 4+ cores (no transcoding if cameras emit H.264) |
 | RAM | 4 GB | 8 GB |
@@ -25,6 +25,11 @@ Paste the generated values into `.env`, keep `SV_ENVIRONMENT=production` and `SV
 ```bash
 docker compose up -d --build
 ```
+
+The stack includes the `mediamtx` video relay (image `bluenviron/mediamtx:1.22.1-ffmpeg`, not published on any port)
+and a `recordings` volume shared with `api` and `worker`. Size that volume's disk for your retention period (see the
+table above). The relay pulls cameras over RTSP/TCP, so the Docker host must be able to reach the camera VLAN.
+**Note:** this Compose file, including the relay image tag, has not yet been run on a Docker host (see PROGRESS.md).
 
 ```bash
 docker compose ps
@@ -128,7 +133,11 @@ Migrations are forward-only in production; take a backup first. Check `docs/PROG
 | Imported times are off by 1 h | Check the integration timezone and whether the export already includes an offset; check DST rows flagged ambiguous |
 | Exception rules show "unavailable" | The integration doesn't declare the capability (e.g. `deletion_events`). Only declare capabilities your export really has |
 | Evidence panel says "No camera linked" | Locations → register → Link camera |
-| Evidence panel says "No recorded footage" | Expected in Phase 1 (no recording yet). In Phase 2: check camera health and retention |
+| Evidence panel says "No recorded footage" | Check the camera's status on Live Cameras / Locations, that recording is on, and the video retention period. The newest minute may not be indexed yet (indexed every 60 s) |
+| Camera stays *Offline* | `docker compose logs mediamtx`: wrong RTSP path or credentials, camera unreachable from the host, or TCP RTSP not supported. Test with `ffprobe -rtsp_transport tcp 'rtsp://…'` from the host |
+| Camera *Degraded* | Stream is up but no recording is being written: check disk space and permissions on the `recordings` volume (`recordings-init` must have run) |
+| Live tile says unavailable | The relay starts HLS on demand; the tile retries every 8 s. Check `GET /api/media/status` and the camera status |
+| Video health shows *Unknown* | The API cannot reach the relay: `docker compose ps mediamtx`, check `SV_MEDIA_RELAY_PASSWORD` matches |
 | Sync confidence low | Calibrate the register (CAMERA_SETUP.md §4) |
 | No emails | Set `SV_SMTP_*`; check `docker compose logs worker` for `email not sent` |
 | Folder imports not running | `docker compose logs beat worker`; check `SV_IMPORT_FOLDER` path and file permissions |

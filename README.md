@@ -6,21 +6,22 @@ Self-hosted loss-prevention platform for restaurants and retail. StoreVision lin
 > StoreVision is an independent, clean-room implementation built from publicly documented *categories* of functionality.
 > It contains no third-party proprietary code, branding, assets or private APIs. See [docs/RESEARCH.md](docs/RESEARCH.md).
 
-**Status: Phase 1 complete (POS exceptions + transaction-linked video metadata).** Live video, recording and clip export are Phase 2.
+**Status: Phase 2 complete (POS exceptions + live, recorded and transaction-linked video).** Investigations and evidence packages are Phase 3.
 See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemented.
 
-## What it does today (Phase 1)
+## What it does today (Phases 1–2)
 
 | Area | Implemented |
 |---|---|
 | POS ingestion | Vendor-neutral canonical event model; CSV upload with a 4-step mapping wizard; watched-folder imports; signed webhooks; generic REST pull; read-only SQL pull; append-only event log; dedupe; retry-safe jobs; final-only export warning |
 | Exceptions | 15 built-in rules (A–O), JSON rule builder with dry-run, explainable 0–100 review-priority score, data-completeness indicator, capability gating, dedupe and cooldowns |
 | Review | Six review statuses, mandatory notes, adverse findings restricted to authorised reviewers, append-only review history |
-| Transaction ↔ video | Register↔camera mapping, per-register and per-camera clock offsets, calibration history, sync confidence, explicit "no footage" and gap reporting |
+| Video | MediaMTX relay (internal only): RTSP cameras, audio stripped by default, continuous fMP4 recording, live HLS grid, playback timeline with gaps and exception markers, MP4 clip export (stream copy) with a SHA-256 evidence manifest, camera health monitoring with offline alerts. Browsers get video only through the API with short-lived per-camera tokens; viewing and exports are audited |
+| Transaction ↔ video | Register↔camera mapping, per-register and per-camera clock offsets, calibration history (including from the player), sync confidence, evidence player at the calibrated moment, explicit "no footage" and gap reporting |
 | Transaction explorer | 17 filters, sort, pagination, totals, saved searches, CSV export (audited), receipt view, keyboard shortcuts |
 | Dashboard | KPIs, hourly sales, normalised weekly exception rates, camera health, alerts, reports, scheduled report emails |
 | Security | Argon2 passwords, TOTP MFA, lockout, RBAC with location scoping, tenant isolation, CSRF, rate limits, encrypted credentials, log redaction, audit log, retention policies |
-| Demo mode | Clearly labelled synthetic chicken-shop dataset: 2 stores, 5 registers, 6 cameras, 30 days, ~560 tx/day/store, resettable |
+| Demo mode | Clearly labelled synthetic chicken-shop dataset: 2 stores, 5 registers, 6 cameras, 30 days, ~560 tx/day/store, resettable. With the relay running, demo cameras stream and record a synthetic test pattern (no historical footage) |
 
 ## Quick start (Docker)
 
@@ -68,7 +69,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#local-development). Short version:
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, data flow, time model, design decisions |
 | [DATABASE](docs/DATABASE.md) | Schema, append-only guarantees, money and time conventions |
 | [POS_INTEGRATION](docs/POS_INTEGRATION.md) | Canonical format, CSV mapping, webhooks, adapters, capabilities |
-| [CAMERA_SETUP](docs/CAMERA_SETUP.md) | Cameras, register mapping, clock calibration |
+| [CAMERA_SETUP](docs/CAMERA_SETUP.md) | Video relay, cameras, live/playback/export, health, register mapping, clock calibration, audio |
 | [SECURITY](docs/SECURITY.md) | Threat model and controls |
 | [COMPLIANCE](docs/COMPLIANCE.md) | Australian surveillance, privacy and workplace obligations (not legal advice) |
 | [DEPLOYMENT](docs/DEPLOYMENT.md) | Docker, TLS, backups, upgrades, troubleshooting |
@@ -83,5 +84,6 @@ Interactive API docs are served at `/api/docs` (OpenAPI JSON at `/api/openapi.js
 
 - **An exception is not a finding of wrongdoing.** Flagged values are never presented as losses. Only reviewer-recorded, substantiated amounts appear as losses.
 - Detection quality depends on what your POS exports. A POS that only exports completed sales **cannot** reveal deleted orders; StoreVision tells you which rules are unavailable rather than guessing.
-- No live video, recording or MP4 export yet (Phase 2). Playback panels show the computed evidence window and state clearly when footage is missing.
+- Live view is HLS (a few seconds of latency); WebRTC and ONVIF discovery are not implemented. H.265 cameras record but may not play in every browser.
+- The Docker Compose stack, including the video relay, has not yet been run on a Docker host; the video pipeline was tested with a MediaMTX binary built from v1.22.1 and FFmpeg test streams, not real store cameras.
 - Technical controls do not by themselves make a deployment lawful. Read [docs/COMPLIANCE.md](docs/COMPLIANCE.md) and get advice.

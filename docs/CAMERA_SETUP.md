@@ -1,8 +1,28 @@
 # Camera setup and transaction-video sync
 
-> **Phase status.** Phase 1 stores cameras, streams (encrypted), health events, register↔camera mappings and clock
-> calibrations, and computes evidence windows and coverage. **Live view, recording, playback and MP4 export are Phase 2**
-> (MediaMTX relay). Browsers cannot play RTSP; StoreVision will never hand an RTSP URL to a browser.
+> **Phase status.** Phase 2 adds the video relay: live view, continuous recording, recorded playback, the evidence player,
+> MP4 clip export with a SHA-256 manifest, and active camera health monitoring. Browsers cannot play RTSP, and StoreVision
+> never hands an RTSP URL to a browser. Video reaches the browser only through the API, as HLS (live) or fMP4/MP4
+> (recorded), and every request needs a short-lived token scoped to one camera.
+
+## 0. How video flows
+
+```
+camera (RTSP, LAN) ──pull──▶ MediaMTX relay ──fMP4 segments──▶ recordings volume ──index──▶ video_segments (DB)
+                               │  HLS :8888 / playback :9996 / control API :9997 (internal network only)
+browser ◀── /api/media/live|playback (JWT per camera, audited) ◀── API proxy
+```
+
+- The API configures one relay path per camera (`cam-<id>`) through MediaMTX's Control API. Camera credentials are
+  decrypted only to build that path. They are never sent to the browser, logged or returned.
+- **Audio is not relayed or recorded by default.** For audio-disabled cameras, an FFmpeg process inside the relay
+  container copies only the first video track (`-map 0:v:0 -c copy`, no re-encode) and republishes it locally. So audio
+  never reaches the recording or the viewer.
+- Recording uses fMP4 segments: 5 minutes each by default (`SV_RECORD_SEGMENT_SECONDS`), with file names in UTC. The
+  worker's `media-maintenance` job runs every 60 s. It reconciles relay paths (and restores them after a relay restart),
+  indexes new segments with ffprobe durations, and updates camera health.
+- **Simulated cameras** (demo data, or `source_type: simulated`) are real synthetic streams: an FFmpeg test pattern runs
+  inside the relay. They exercise the same pipeline as real cameras. They do not contain store footage.
 
 ## 1. Inventory (needed from the store)
 
@@ -10,8 +30,9 @@ For each camera: location in the store, make/model, NVR or direct, RTSP main and
 (H.264 strongly preferred for browser compatibility; H.265 needs transcoding), whether it covers a register or cash area,
 and whether it records audio (**audio must stay disabled** unless legal advice says otherwise).
 
-Camera/NVR models at the pilot site are **not yet known**. ONVIF discovery is planned for Phase 2 and is optional; many NVRs
-expose per-channel RTSP URLs instead.
+Camera/NVR models at the pilot site are **not yet known**. ONVIF discovery is not implemented: enter per-channel RTSP URLs
+from the NVR's documentation. H.264 is played natively by every browser. H.265 is recorded as received, but many browsers
+cannot play it, so configure an H.264 stream on the camera or NVR where possible.
 
 ## 2. Add a camera
 
@@ -55,7 +76,49 @@ Recalibrate monthly and after DST changes, NVR replacement or POS updates.
 - Do not port-forward cameras or NVRs. Remote access is through the StoreVision web UI only.
 - Use sub-streams for live grids and analytics; main streams for recording/evidence.
 
-## 6. Health monitoring
+## 6. Live view, playback and export
 
-Camera status (online / offline / degraded) and health events are stored now and shown on the overview. Automated probing
-(RTSP reachability, frame freshness, recording gaps) and offline alerts arrive with the Phase 2 relay.
+- **Live Cameras**: grid of 1, 4 or 9 cameras, video only. Each tile opens a live session, which is audited as
+  `video.live_viewed`. The HLS playlist and segments are proxied through the API with a token valid for
+  `SV_MEDIA_TOKEN_TTL_SECONDS` (default 300 s), and the player refreshes it before it expires.
+- **Video Playback**: pick a camera, date and time. The 24-hour timeline shows recorded spans, grey gaps and exception
+  ticks. The relay serves one contiguous recording at a time, so the player plays the spans in order and **shows every
+  skipped gap**. A playback token covers only the requested window (at most 6 hours).
+- **Evidence panel** (transactions and exceptions): plays the linked camera at the calibrated seek time. *Save clip*
+  needs `video.export`. *Event happens here* needs `cameras.manage` and records a calibration sample from the player.
+- **Clip export** (`POST /api/media/clips`, at most `SV_MAX_CLIP_SECONDS`, 900 s by default):
+  - The MP4 is a stream copy; nothing is re-encoded.
+  - If the window contains gaps, the recorded parts are joined, and the manifest's `clip_layout.parts` gives the
+    wall-clock time of each part. Gaps are never padded or invented.
+  - The JSON manifest records:
+    - the clip's SHA-256, size, duration and streams;
+    - the camera, location and audio state;
+    - the requested window in UTC and Australia/Sydney time;
+    - coverage, gaps and source segment files;
+    - the POS context (events with raw and normalised times, clock offset);
+    - the linked exception;
+    - a notice that the clip is not a finding of wrongdoing.
+  - A window with no footage is refused (409) and logged as `missing_source`.
+  - Downloads are audited and return `X-Content-SHA256`.
+
+## 7. Health monitoring
+
+Every maintenance run classifies each enabled camera from the relay's view:
+
+| Status | Meaning |
+|---|---|
+| Online | Stream is up and recordings are being written |
+| Degraded | Stream is up but no recording was written within `SV_CAMERA_OFFLINE_AFTER_SECONDS` (default 90 s) |
+| Offline | Relay has no ready stream for the camera (unreachable, wrong URL/credentials, camera down) |
+| Unknown | The relay itself is unreachable (health is not guessed) |
+
+Each status change adds a camera health event and sends an in-app notification, by email where configured. Notifications
+go to users with `cameras.view` at that location and are de-duplicated per 30 minutes. Disabling a camera removes its
+relay path.
+
+## 8. Audio
+
+Audio is off for every camera by default. Turning it on (Locations → camera → *Audio on…* or `PATCH /api/cameras/{id}`)
+requires `audio_legal_acknowledgement: true`. Recording private conversations can be an offence, for example under the
+NSW *Surveillance Devices Act 2007*. Get legal advice, put up signage, and never record audio in private areas. See
+COMPLIANCE.md.

@@ -3,6 +3,8 @@ import { AlertTriangle, CameraOff, CheckCircle2, Clock, Info, VideoOff } from "l
 import { aud, dateTime, label, timeOnly } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { useSession } from "@/components/session";
+import { EvidencePlayer, useMediaStatus } from "@/components/video";
 
 export const STATUS_LABEL: Record<string, string> = {
   unreviewed: "Unreviewed", under_investigation: "Under investigation", legitimate: "Legitimate transaction",
@@ -109,7 +111,11 @@ const COVERAGE = {
 } as const;
 
 /** Evidence-window resolution per linked camera. Shows real availability; never a fake preview. */
-export function VideoEvidence({ video, tz }: { video: any; tz: string }) {
+export function VideoEvidence({ video, tz, context = {}, onChanged }: {
+  video: any; tz: string; context?: { transactionId?: number; exceptionId?: number; eventId?: number }; onChanged?: () => void;
+}) {
+  const media = useMediaStatus();
+  const { can } = useSession();
   if (!video) return null;
   if (video.status === "no_register" || video.status === "no_camera_mapped") {
     return <div className="flex items-start gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground"><CameraOff className="mt-0.5 size-4" />{video.message}</div>;
@@ -127,15 +133,18 @@ export function VideoEvidence({ video, tz }: { video: any; tz: string }) {
           <div key={c.camera_id} className="rounded-md border">
             <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
               <div className="text-sm font-medium">{c.camera_name} {c.is_primary && <Badge variant="secondary">Primary</Badge>}</div>
-              <ConfidenceBadge level={c.confidence.level} />
+              <div className="flex items-center gap-1.5">{c.coverage.status === "partial" && <Badge variant="medium">Partial footage</Badge>}<ConfidenceBadge level={c.confidence.level} /></div>
             </div>
-            <div className="flex aspect-video items-center justify-center bg-black/90 text-center text-xs text-white/80">
-              <div className="flex max-w-xs flex-col items-center gap-2 p-4">
-                <cov.icon className={cn("size-6", cov.cls)} />
-                <div>{cov.text}</div>
-                {c.coverage.status !== "missing" && <div className="text-white/60">In-browser playback via the media relay arrives in Phase 2. Seek target {timeOnly(c.seek_time, tz)}.</div>}
-              </div>
-            </div>
+            {c.coverage.status !== "missing" && media?.enabled && can("video.view")
+              ? <EvidencePlayer cam={c} video={video} tz={tz} context={context} onCalibrated={onChanged} />
+              : <div className="flex aspect-video items-center justify-center bg-black/90 text-center text-xs text-white/80">
+                <div className="flex max-w-xs flex-col items-center gap-2 p-4">
+                  <cov.icon className={cn("size-6", cov.cls)} />
+                  <div>{cov.text}</div>
+                  {c.coverage.status !== "missing" && !media?.enabled && <div className="text-white/60">Footage is indexed but the video relay is not configured, so it cannot be played here.</div>}
+                  {c.coverage.status !== "missing" && media?.enabled && !can("video.view") && <div className="text-white/60">Your role does not include viewing video.</div>}
+                </div>
+              </div>}
             <div className="space-y-1 px-3 py-2 text-xs">
               <div className="flex flex-wrap gap-x-4 text-muted-foreground">
                 <span><Clock className="mr-1 inline size-3" />Seek {timeOnly(c.seek_time, tz)}</span>
