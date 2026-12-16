@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.timeutil import utcnow
 from app.models import PosImportJob, PosIntegration, RawPosRecord
+from app.pos import lightspeed
 from app.pos.adapters import SourceRow
 from app.pos.canonical import CanonicalEvent
 from app.pos.ingest import Ingestor, IngestResult
@@ -33,6 +34,8 @@ class RowImportResult:
 
 def import_rows(db: Session, integration: PosIntegration, rows: list[SourceRow], *, job: PosImportJob | None = None,
                 run_rules: bool = True) -> RowImportResult:
+    if (integration.config or {}).get("preset") == lightspeed.PRESET:
+        return _import_lightspeed(db, integration, rows, job=job, run_rules=run_rules)
     cfg = MappingConfig.from_dict(integration.config.get("mapping") or {})
     errs = cfg.validate()
     if errs:
@@ -42,6 +45,26 @@ def import_rows(db: Session, integration: PosIntegration, rows: list[SourceRow],
     if integration.export_mode == "final_only" or not cfg.has_lifecycle_columns:
         res.warnings.append(FINAL_ONLY_WARNING)
 
+    new_raw = _store_raw(db, integration, rows, job, res)
+
+    parsed = []
+    for r, raw in new_raw:
+        try:
+            parsed.append(mapper.parse_row(r.data, r.line, raw.id))
+        except RowError as exc:
+            raw.status, raw.error = "failed", str(exc)
+            res.rows_failed += 1
+            if len(res.errors) < MAX_STORED_ERRORS:
+                res.errors.append({"line": r.line, "error": str(exc)})
+    if any(p.ambiguous for p in parsed):
+        res.warnings.append("Some timestamps fell in the repeated hour at the end of daylight saving and were "
+                            f"interpreted using the '{cfg.ambiguous}' offset. They are flagged on each event.")
+    events = mapper.build_events(parsed)
+    return _finish(db, integration, events, new_raw, res, run_rules)
+
+
+def _store_raw(db: Session, integration: PosIntegration, rows: list[SourceRow], job: PosImportJob | None,
+               res: RowImportResult) -> list[tuple[SourceRow, RawPosRecord]]:
     hashes = [row_hash(r.data) for r in rows]
     existing: set[str] = set()
     for i in range(0, len(hashes), 5000):
@@ -59,20 +82,37 @@ def import_rows(db: Session, integration: PosIntegration, rows: list[SourceRow],
         db.add(raw)
         new_raw.append((r, raw))
     db.flush()
+    return new_raw
 
-    parsed = []
+
+def _import_lightspeed(db: Session, integration: PosIntegration, rows: list[SourceRow], *, job: PosImportJob | None,
+                       run_rules: bool) -> RowImportResult:
+    res = RowImportResult(rows_total=len(rows), warnings=[lightspeed.WARNING])
+    if not rows:
+        return res
+    kind = lightspeed.detect(list(rows[0].data))
+    if kind is None:
+        raise ValueError("not a Lightspeed O-Series Sales Feed or Deleted Orders export (columns not recognised)")
+    rows = [SourceRow(r.line, lightspeed.minimise(r.data)) for r in rows]
+    new_raw = _store_raw(db, integration, rows, job, res)
+    parser = lightspeed.LightspeedParser(lightspeed.LightspeedConfig.from_integration(integration.config))
+    events: list[CanonicalEvent] = []
     for r, raw in new_raw:
         try:
-            parsed.append(mapper.parse_row(r.data, r.line, raw.id))
+            events += parser.parse(kind, r.data, r.line, raw.id)
         except RowError as exc:
             raw.status, raw.error = "failed", str(exc)
             res.rows_failed += 1
             if len(res.errors) < MAX_STORED_ERRORS:
                 res.errors.append({"line": r.line, "error": str(exc)})
-    if any(p.ambiguous for p in parsed):
+    if parser.ambiguous_seen:
         res.warnings.append("Some timestamps fell in the repeated hour at the end of daylight saving and were "
-                            f"interpreted using the '{cfg.ambiguous}' offset. They are flagged on each event.")
-    events = mapper.build_events(parsed)
+                            "interpreted using the earlier offset. They are flagged on each event.")
+    return _finish(db, integration, events, new_raw, res, run_rules)
+
+
+def _finish(db: Session, integration: PosIntegration, events: list[CanonicalEvent], new_raw: list, res: RowImportResult,
+            run_rules: bool) -> RowImportResult:
     ing = ingest_events(db, integration, events)
     res.ingest = ing
     for e in ing.errors:

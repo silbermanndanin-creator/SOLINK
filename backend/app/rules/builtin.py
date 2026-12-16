@@ -73,4 +73,10 @@ BUILTIN_RULES: list[dict] = [
      "description": "One operator was associated with several medium-or-higher exceptions within one shift (default 5 within 8 hours). Low-severity flags and exceptions already reviewed as legitimate or operational errors are not counted.",
      "definition": {"source": "exceptions", "aggregate": {"group_by": "operator_ref", "window_minutes": 480, "min_count": 5},
                     "requires": ["operator_ids"]}},
+    {"code": "P_DELETED_ORDER", "name": "Deleted order", "severity": "medium",
+     "description": "An order worth $10.00 or more was deleted without being paid. Applies when the POS reports deleted "
+                    "orders without a payment method (e.g. Lightspeed O-Series Deleted Orders); cash deletions are rule A.",
+     "definition": {"event_types": ["deleted"],
+                    "conditions": g("and", c("abs_amount_cents", "gte", 1000), c("payment_method", "is_null")),
+                    "requires": ["deletion_events"]}},
 ]

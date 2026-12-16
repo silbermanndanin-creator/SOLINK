@@ -1,12 +1,23 @@
 # Progress
 
-_Last updated: 2026-12-16 — end of Phase 4._
+_Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 
 ## Current state
 
 **Phases 1–4 are complete and validated.** All roadmap phases are done; what remains is real-world integration (see
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
+
+### Lightspeed O-Series import (after Phase 4) — implemented and tested
+- POS preset for the business's Lightspeed Restaurant O-Series **report exports** (no API): Sales Feed (sales and linked
+  refunds) and Deleted Orders (opened + deleted), recognised by columns, via upload or watched folder. See POS_INTEGRATION.md.
+- Customer names and notes are removed before storage (raw rows, stored file copies, previews); delivery platforms kept.
+- New built-in rule **P_DELETED_ORDER** (deleted order ≥ $10, no payment method). `init-reference` now adds new built-in
+  rules and retention types to existing organisations (they were previously only added when an organisation was created).
+- Tests: `test_lightspeed.py` (7, synthetic rows), `e2e/lightspeed.js`. The real exports for one day (449 sales,
+  5 deleted orders) imported with 0 failures in a throwaway test organisation; they are not stored in the repository.
+- Open questions for the business: whether real exports name staff (the sample had `* STAFF *`), Coogee's trading
+  hours, whether the scheduled Insights emails attach CSVs (to automate the folder drop).
 
 ### Phase 4 — implemented and tested
 - **Opt-in per camera** (`/api/analytics`, Video Analytics page): off by default; enabling needs `analytics.manage` and an
@@ -144,7 +155,7 @@ merged in PRs #1–#3.
 - POS: canonical event model; adapters csv / folder / webhook (HMAC + replay window) / REST / read-only SQL / simulator;
   CSV wizard (preview, suggested mapping, value maps, validation, import, retry); raw records kept separately; dedupe;
   order-independent projection; DST handling; final-only warning and capability gating
-- Rules: 15 built-ins (A–O), strict JSON rule schema, builder UI, dry-run, scoring with breakdown, data completeness,
+- Rules: 15 built-ins (A–O; P added later for Lightspeed deleted orders), strict JSON rule schema, builder UI, dry-run, scoring with breakdown, data completeness,
   dedupe/cooldown, normalised rates per 100 transactions
 - Review: 6 statuses, notes, adverse status restricted to `exceptions.finalize`, substantiated loss recorded separately
 - Transaction↔video: register↔camera mappings with offsets and pre/post windows, calibration samples (median of last 10),
@@ -200,7 +211,9 @@ merged in PRs #1–#3.
 - RESEARCH.md could not read the reference product's site, ONVIF or ONNX Runtime (network policy). Those sections are assumptions.
 
 ## Pending real-world information
-- POS vendor/version and its documented export or API; whether deleted orders and line voids are exported
+- POS: Lightspeed Restaurant O-Series (report exports, done). Still open: whether exports name staff, and whether scheduled
+  report emails carry CSV attachments
+- Cameras: Hikvision (RTSP `/Streaming/Channels/<n>01`); models, NVR, codecs (set H.264) and network still to confirm
 - Camera/NVR make, model, RTSP paths, codecs; network layout
 - Host hardware; remote-access method (VPN/tunnel); SMTP relay
 - Legal review per COMPLIANCE.md before any real deployment

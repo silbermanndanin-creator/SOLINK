@@ -5,7 +5,8 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 
 ## Layout
 - `backend/` FastAPI + SQLAlchemy 2 + Alembic + Celery. Entry `app/main.py`. CLI `python -m app.cli`.
-  - `app/pos/` canonical events, CSV mapping (`mapping.py`), ingestion/projection (`ingest.py`), adapters, importer
+  - `app/pos/` canonical events, CSV mapping (`mapping.py`), ingestion/projection (`ingest.py`), adapters, importer;
+    `lightspeed.py` preset for the business's POS (Lightspeed O-Series Sales Feed + Deleted Orders CSV reports, no API)
   - `app/rules/` rule schema (strict pydantic), built-in rules A–O, evaluation engine
   - `app/services/` playback sync, media relay (`media.py`: MediaMTX paths, segment index, health), analytics, notifications, reports, retention, audit
   - `app/seed/` demo simulator (`simulator.py`) and demo org (`demo.py`)
@@ -51,4 +52,7 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
   before running `test_analytics.py` or `e2e/analytics.js`. `test_image` is test-only (OpenCV sample), never ship it.
   Only segments starting after `cameras.analytics_ack_at` are analysed. Never add recognition/embeddings.
 - FFmpeg `drawbox` ignores `t` in x/y; animate test videos with `overlay=x='…t…'` instead.
+- New built-in rules/retention types reach existing orgs only through `ensure_reference_data` (`init-reference`).
+- Lightspeed exports contain customer names: `lightspeed.minimise` must run before anything is stored. Never commit the
+  business's real exports; tests use synthetic rows in the same layout.
 - Docker is not available in the original dev container, so docker-compose was written but not executed there.

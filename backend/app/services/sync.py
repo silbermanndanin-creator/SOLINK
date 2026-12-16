@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.models import PosImportJob, PosIntegration
+from app.pos import lightspeed
 from app.pos.adapters import FolderAdapter, adapter_for
 from app.pos.importer import import_rows, run_import_job
 from app.core.timeutil import utcnow
@@ -25,7 +26,10 @@ def scan_folder(db: Session, integ: PosIntegration) -> int:
             continue
         dest = Path(get_settings().data_dir) / "imports" / str(integ.organisation_id) / f"{uuid.uuid4().hex}.csv"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, dest)  # copy: the source folder is never modified
+        if (integ.config or {}).get("preset") == lightspeed.PRESET:  # stored copy without customer names
+            dest.write_bytes(lightspeed.minimise_csv_bytes(path.read_bytes()))
+        else:
+            shutil.copyfile(path, dest)  # copy: the source folder is never modified
         job = PosImportJob(organisation_id=integ.organisation_id, integration_id=integ.id, status="pending",
                            source_name=path.name, source_path=str(dest), file_sha256=sha)
         db.add(job)

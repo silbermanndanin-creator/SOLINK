@@ -16,6 +16,7 @@ from app.core.security import decrypt_secret, encrypt_secret, new_token, verify_
 from app.core.timeutil import LocalTimeError, parse_timestamp
 from app.models import Location, PosImportJob, PosIntegration, RawPosRecord
 from app.models.pos import POS_CAPABILITIES
+from app.pos import lightspeed
 from app.pos.adapters import SourceRow, adapter_for, read_csv_bytes
 from app.pos.importer import FINAL_ONLY_WARNING, import_rows
 from app.pos.mapping import DEFAULT_EVENT_VALUES, TARGET_FIELDS, MappingConfig, row_hash, suggest_mapping
@@ -30,7 +31,8 @@ def integ_out(i: PosIntegration) -> dict:
     return {"id": i.id, "name": i.name, "kind": i.kind, "location_id": i.location_id, "export_mode": i.export_mode,
             "capabilities": i.capabilities, "config": i.config, "has_secret": bool(i.secret_enc), "enabled": i.enabled,
             "last_sync_at": iso(i.last_sync_at), "is_demo": i.is_demo, "created_at": iso(i.created_at),
-            "warning": FINAL_ONLY_WARNING if i.export_mode == "final_only" else None}
+            "warning": lightspeed.WARNING if (i.config or {}).get("preset") == lightspeed.PRESET
+            else FINAL_ONLY_WARNING if i.export_mode == "final_only" else None}
 
 
 def job_out(j: PosImportJob) -> dict:
@@ -45,7 +47,9 @@ def job_out(j: PosImportJob) -> dict:
 @router.get("/pos/meta")
 def pos_meta(scope: Scope = Depends(require("pos.import"))):
     return {"capabilities": POS_CAPABILITIES, "target_fields": TARGET_FIELDS, "kinds": KINDS,
-            "default_event_values": DEFAULT_EVENT_VALUES, "final_only_warning": FINAL_ONLY_WARNING}
+            "default_event_values": DEFAULT_EVENT_VALUES, "final_only_warning": FINAL_ONLY_WARNING,
+            "presets": [{"key": lightspeed.PRESET, "label": lightspeed.LABEL, "capabilities": lightspeed.CAPABILITIES,
+                         "warning": lightspeed.WARNING}]}
 
 
 @router.get("/integrations")
@@ -67,6 +71,18 @@ class IntegrationIn(BaseModel):
 def _check(body, scope, db):
     if body.kind not in KINDS:
         raise HTTPException(422, f"kind must be one of {KINDS}")
+    preset = (body.config or {}).get("preset")
+    if preset is not None:
+        if preset != lightspeed.PRESET:
+            raise HTTPException(422, f"unknown preset {preset!r}")
+        if body.kind not in ("csv", "folder"):
+            raise HTTPException(422, "the Lightspeed preset reads CSV report exports (csv or folder)")
+        site_codes = ((body.config or {}).get("lightspeed") or {}).get("site_codes")
+        if body.location_id is None and not site_codes:
+            raise HTTPException(422, "choose the store: Deleted Orders exports have no site column")
+        # Its reports are final sales plus a separate deleted-orders report, so only these capabilities are claimed.
+        body.export_mode = "final_only"
+        body.capabilities = list(lightspeed.CAPABILITIES) + [c for c in body.capabilities if c == "operator_ids"]
     if body.export_mode not in ("final_only", "event_stream"):
         raise HTTPException(422, "export_mode must be final_only or event_stream")
     bad = [c for c in body.capabilities if c not in POS_CAPABILITIES]
@@ -74,6 +90,8 @@ def _check(body, scope, db):
         raise HTTPException(422, f"unknown capabilities {bad}")
     if body.export_mode == "final_only":
         lifecycle = {"deletion_events", "void_events", "line_void_events", "modification_events"}
+        if preset == lightspeed.PRESET:
+            lifecycle.discard("deletion_events")  # from the separate Deleted Orders report
         if lifecycle & set(body.capabilities):
             raise HTTPException(422, "a final-only export cannot provide lifecycle events "
                                      f"({sorted(lifecycle & set(body.capabilities))})")
@@ -155,6 +173,13 @@ def _preview(content: bytes, integ: PosIntegration) -> dict:
     headers, rows = read_csv_bytes(content)
     if not headers:
         raise HTTPException(422, "CSV has no header row")
+    if (integ.config or {}).get("preset") == lightspeed.PRESET:
+        kind = lightspeed.detect(headers)
+        if kind is None:
+            raise ValueError("this is not a Lightspeed O-Series Sales Feed or Deleted Orders export")
+        return {"headers": headers, "row_count": len(rows), "sample": [lightspeed.minimise(r.data) for r in rows[:20]],
+                "preset": lightspeed.PRESET, "report": kind, "suggested_mapping": {}, "distinct_values": {},
+                "has_lifecycle_columns": kind == lightspeed.DELETED_ORDERS}
     saved = (integ.config or {}).get("mapping", {}).get("columns", {})
     suggested = {k: v for k, v in saved.items() if v in headers} or suggest_mapping(headers)
     distinct: dict[str, list[str]] = {}
@@ -181,7 +206,8 @@ async def upload_csv(iid: int, file: UploadFile = File(...), scope: Scope = Depe
     sha = hashlib.sha256(content).hexdigest()
     dest = Path(get_settings().data_dir) / "imports" / str(scope.org_id) / f"{uuid.uuid4().hex}.csv"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
+    preset = (i.config or {}).get("preset") == lightspeed.PRESET
+    dest.write_bytes(lightspeed.minimise_csv_bytes(content) if preset else content)  # no customer names kept
     prior = db.scalar(select(PosImportJob.id).where(PosImportJob.integration_id == i.id, PosImportJob.file_sha256 == sha,
                                                     PosImportJob.status.in_(["completed", "completed_with_errors"])))
     job = PosImportJob(organisation_id=scope.org_id, integration_id=i.id, status="uploaded",
@@ -197,7 +223,7 @@ async def upload_csv(iid: int, file: UploadFile = File(...), scope: Scope = Depe
 
 
 class RunIn(BaseModel):
-    mapping: dict
+    mapping: dict = Field(default_factory=dict)  # not used by preset integrations
     save_mapping: bool = True
 
 
@@ -207,6 +233,9 @@ def validate_mapping(job_id: int, body: RunIn, scope: Scope = Depends(require("p
     job = db.get(PosImportJob, job_id)
     scope.check_object(job, location_attr="")
     from app.pos.mapping import RowError, RowMapper
+    integ = db.get(PosIntegration, job.integration_id)
+    if (integ.config or {}).get("preset") == lightspeed.PRESET:
+        return _validate_lightspeed(job, integ)
     cfg = MappingConfig.from_dict(body.mapping)
     errs = cfg.validate()
     if errs:
@@ -226,6 +255,26 @@ def validate_mapping(job_id: int, body: RunIn, scope: Scope = Depends(require("p
     return {"ok": not problems, "errors": problems, "parsed": out[:20], "warnings": warnings}
 
 
+def _validate_lightspeed(job: PosImportJob, integ: PosIntegration) -> dict:
+    from app.pos.mapping import RowError
+    headers, rows = read_csv_bytes(Path(job.source_path).read_bytes())
+    kind = lightspeed.detect(headers)
+    if kind is None:
+        return {"ok": False, "errors": [{"line": None, "error": "not a Lightspeed O-Series Sales Feed or Deleted Orders export"}],
+                "parsed": [], "warnings": []}
+    parser = lightspeed.LightspeedParser(lightspeed.LightspeedConfig.from_integration(integ.config))
+    out, problems = [], []
+    for r in rows[:50]:
+        try:
+            for e in parser.parse(kind, lightspeed.minimise(r.data), r.line, None):
+                out.append({"line": r.line, "transaction_id": e.external_transaction_id, "event_type": e.event_type,
+                            "event_time_utc": e.event_time.isoformat(), "ambiguous_time": e.time_ambiguous,
+                            "gross_cents": e.amount_cents, "payment_method": None, "product": None})
+        except RowError as exc:
+            problems.append({"line": r.line, "error": str(exc)})
+    return {"ok": not problems, "errors": problems, "parsed": out[:20], "warnings": [lightspeed.WARNING], "report": kind}
+
+
 @router.post("/imports/{job_id}/run")
 def run_import(job_id: int, body: RunIn, scope: Scope = Depends(require("pos.import")), db: Session = Depends(get_db)):
     job = db.get(PosImportJob, job_id)
@@ -233,12 +282,13 @@ def run_import(job_id: int, body: RunIn, scope: Scope = Depends(require("pos.imp
     if job.status in ("running",):
         raise HTTPException(409, "import already running")
     integ = db.get(PosIntegration, job.integration_id)
-    cfg = MappingConfig.from_dict(body.mapping)
-    errs = cfg.validate()
-    if errs:
-        raise HTTPException(422, "; ".join(errs))
-    if body.save_mapping or not (integ.config or {}).get("mapping"):
-        integ.config = {**(integ.config or {}), "mapping": body.mapping}
+    if (integ.config or {}).get("preset") != lightspeed.PRESET:
+        cfg = MappingConfig.from_dict(body.mapping)
+        errs = cfg.validate()
+        if errs:
+            raise HTTPException(422, "; ".join(errs))
+        if body.save_mapping or not (integ.config or {}).get("mapping"):
+            integ.config = {**(integ.config or {}), "mapping": body.mapping}
     job.status = "pending"
     audit(db, action="pos.import_started", org_id=scope.org_id, user_id=scope.user.id, entity_type="import_job",
           entity_id=job.id, ip=scope.ip)

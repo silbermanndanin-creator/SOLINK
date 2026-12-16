@@ -42,7 +42,7 @@ export default function Integrations() {
           {integ.error ? <ErrorState error={integ.error} /> : !integ.data ? <Loading /> : integ.data.length === 0 ?
             <Card className="lg:col-span-2"><EmptyState title="No POS sources yet">Add a CSV, scheduled folder, webhook, REST or read-only database source. No vendor API is assumed — configure from your POS vendor&apos;s official documentation.</EmptyState></Card> :
             integ.data.map((i) => (
-              <Card key={i.id}><CardHeader><CardTitle className="flex items-center gap-2">{i.name}<Badge variant="secondary">{i.kind.toUpperCase()}</Badge>
+              <Card key={i.id}><CardHeader><CardTitle className="flex items-center gap-2">{i.name}<Badge variant="secondary">{i.kind.toUpperCase()}</Badge>{i.config?.preset === "lightspeed_o_series" && <Badge variant="outline">Lightspeed O-Series</Badge>}
                 {i.is_demo && <Badge variant="demo">Demo</Badge>}{!i.enabled && <Badge variant="outline">Disabled</Badge>}</CardTitle>
                 <CardDescription>{i.export_mode === "event_stream" ? "Lifecycle event stream" : "Final transactions only"} · last sync {dateTime(i.last_sync_at, tz, false)}</CardDescription></CardHeader>
                 <CardContent className="space-y-3">
@@ -75,16 +75,16 @@ export default function Integrations() {
 
 function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: () => void; onCreated: () => void }) {
   const { me } = useSession();
-  const [f, setF] = useState<any>({ name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "", base_url: "", path: "", query: "" });
+  const [f, setF] = useState<any>({ preset: "", staff_names: false, name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "", base_url: "", path: "", query: "" });
   const [err, setErr] = useState<string | null>(null);
   const lifecycle = ["deletion_events", "void_events", "line_void_events", "modification_events"];
   const save = async () => {
-    const config: any = {};
+    const config: any = f.preset ? { preset: f.preset } : {};
     if (f.kind === "folder") config.folder_path = f.folder_path;
     if (f.kind === "rest") Object.assign(config, { base_url: f.base_url, path: f.path });
     if (f.kind === "database") config.query = f.query;
     try {
-      await api("/api/integrations", { json: { name: f.name, kind: f.kind, location_id: f.location_id || null, export_mode: f.export_mode, capabilities: f.capabilities, config } });
+      await api("/api/integrations", { json: { name: f.name, kind: f.kind, location_id: f.location_id || null, export_mode: f.export_mode, capabilities: f.preset ? (f.staff_names ? ["operator_ids"] : []) : f.capabilities, config } });
       onCreated();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   };
@@ -92,22 +92,31 @@ function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent title="Add POS source" description="Declare only the data your POS actually exports. Rules that need missing data stay disabled.">
         <div className="space-y-3">
+          <Field label="Source format"><Select value={f.preset} onChange={(e) => setF({ ...f, preset: e.target.value, kind: e.target.value && !["csv", "folder"].includes(f.kind) ? "csv" : f.kind })}>
+            <option value="">Generic (map the columns yourself)</option>{(meta.presets ?? []).map((p: any) => <option key={p.key} value={p.key}>{p.label}</option>)}</Select></Field>
           <Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Type"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{meta.kinds.map((k: string) => <option key={k} value={k}>{k}</option>)}</Select></Field>
+            <Field label="Type"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{meta.kinds.filter((k: string) => !f.preset || ["csv", "folder"].includes(k)).map((k: string) => <option key={k} value={k}>{k === "csv" ? "csv (upload files)" : k === "folder" ? "folder (scheduled pick-up)" : k}</option>)}</Select></Field>
             <Field label="Default location"><Select value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}>{me.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></Field></div>
+          {f.preset ? <div className="space-y-2 text-xs">
+            <p className="text-muted-foreground">Upload or drop the <b>Sales Feed</b> and <b>Deleted Orders</b> CSV exports. Each file is recognised by its columns. The default location is used for Deleted Orders, which have no site column.</p>
+            <p className="text-warning">{(meta.presets ?? []).find((p: any) => p.key === f.preset)?.warning}</p>
+            <label className="flex items-start gap-1.5"><input type="checkbox" className="mt-0.5" checked={f.staff_names} onChange={(e) => setF({ ...f, staff_names: e.target.checked })} />
+              The exports name individual staff (not &ldquo;* STAFF *&rdquo;), and their use is authorised. This enables staff-based rules, which treat the staff name as the operator ID.</label>
+          </div> : <>
           <Field label="What does the POS export?"><Select value={f.export_mode} onChange={(e) => setF({ ...f, export_mode: e.target.value,
             capabilities: e.target.value === "final_only" ? f.capabilities.filter((c: string) => !lifecycle.includes(c)) : f.capabilities })}>
             <option value="final_only">Only final completed transactions</option><option value="event_stream">Lifecycle events (deletions, voids, edits)</option></Select></Field>
           {f.export_mode === "final_only" && <p className="text-xs text-warning">{meta.final_only_warning}</p>}
+          </>}
           {f.kind === "folder" && <Field label="Folder path on the server (read-only)"><Input value={f.folder_path} onChange={(e) => setF({ ...f, folder_path: e.target.value })} /></Field>}
           {f.kind === "rest" && <div className="grid grid-cols-2 gap-3"><Field label="Base URL"><Input value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Field>
             <Field label="Records path"><Input value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })} /></Field></div>}
           {f.kind === "database" && <Field label="Read-only SELECT query"><Input value={f.query} onChange={(e) => setF({ ...f, query: e.target.value })} /></Field>}
-          <fieldset><legend className="mb-1 text-xs font-medium text-muted-foreground">Data supplied</legend>
+          {!f.preset && <fieldset><legend className="mb-1 text-xs font-medium text-muted-foreground">Data supplied</legend>
             <div className="grid grid-cols-2 gap-1">{Object.entries(meta.capabilities).map(([k, v]) => (
               <label key={k} className="flex items-center gap-1.5 text-xs"><input type="checkbox" disabled={f.export_mode === "final_only" && lifecycle.includes(k)}
-                checked={f.capabilities.includes(k)} onChange={() => setF({ ...f, capabilities: f.capabilities.includes(k) ? f.capabilities.filter((c: string) => c !== k) : [...f.capabilities, k] })} />{v as string}</label>))}</div></fieldset>
+                checked={f.capabilities.includes(k)} onChange={() => setF({ ...f, capabilities: f.capabilities.includes(k) ? f.capabilities.filter((c: string) => c !== k) : [...f.capabilities, k] })} />{v as string}</label>))}</div></fieldset>}
           {err && <p className="text-xs text-destructive">{err}</p>}
           <div className="flex justify-end"><Button onClick={save} disabled={f.name.length < 2}>Create</Button></div>
         </div>
@@ -153,14 +162,20 @@ function CsvWizard({ integration, meta, onDone }: { integration: any; meta: any;
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between"><div><CardTitle>CSV import — {integration.name}</CardTitle>
-        <CardDescription>Step {step} of 4: {["Upload", "Map columns", "Validate", "Result"][step - 1]}</CardDescription></div>
+        <CardDescription>Step {step} of 4: {["Upload", integration.config?.preset ? "Check file" : "Map columns", "Validate", "Result"][step - 1]}</CardDescription></div>
         <Button variant="ghost" size="sm" onClick={onDone}>Close</Button></CardHeader>
       <CardContent className="space-y-4 text-sm">
         {step === 1 && <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed p-10 text-center hover:bg-muted/40">
           <Upload className="size-6 text-muted-foreground" /><span className="font-medium">Choose a CSV export</span>
-          <span className="text-xs text-muted-foreground">UTF-8, header row required, up to 50 MB. Raw rows are stored verbatim and separately from normalised data.</span>
+          <span className="text-xs text-muted-foreground">UTF-8, header row required, up to 50 MB. {integration.config?.preset ? "Sales Feed or Deleted Orders export from Lightspeed O-Series. Customer names are removed on import." : "Raw rows are stored verbatim and separately from normalised data."}</span>
           <input type="file" accept=".csv,text/csv" className="sr-only" disabled={busy} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>}
-        {step === 2 && upload && <>
+        {step === 2 && upload?.preview.preset && <>
+          <div className="flex items-center gap-2 text-success"><CheckCircle2 className="size-4" />Recognised a Lightspeed O-Series <b>{upload.preview.report === "sales_feed" ? "Sales Feed" : "Deleted Orders"}</b> export · {upload.preview.row_count} rows. {upload.note}</div>
+          <p className="text-xs text-muted-foreground">No column mapping is needed. Customer names and notes are removed before anything is stored; delivery platforms are kept as the channel.</p>
+          <div className="max-h-64 overflow-auto"><Table><THead><TR>{upload.preview.headers.map((h: string) => <TH key={h}>{h}</TH>)}</TR></THead>
+            <TBody>{upload.preview.sample.slice(0, 8).map((r: any, i: number) => <TR key={i}>{upload.preview.headers.map((h: string) => <TD key={h} className="whitespace-nowrap text-xs">{r[h]}</TD>)}</TR>)}</TBody></Table></div>
+          <div className="flex justify-end"><Button onClick={validate} disabled={busy}>Check rows</Button></div></>}
+        {step === 2 && upload && !upload.preview.preset && <>
           <p className="text-xs text-muted-foreground">{upload.preview.row_count} rows · {upload.preview.headers.length} columns. {upload.note}</p>
           {!cols.event_type && <div className="flex gap-2 rounded-md bg-warning/10 p-2 text-xs text-warning"><AlertTriangle className="size-4 shrink-0" />No event-type column mapped: {meta?.final_only_warning}</div>}
           <div className="grid gap-x-6 gap-y-2 md:grid-cols-2 xl:grid-cols-3">{Object.entries(meta?.target_fields ?? {}).map(([k, desc]) => (
@@ -185,7 +200,7 @@ function CsvWizard({ integration, meta, onDone }: { integration: any; meta: any;
           {check.warnings.map((w: string) => <p key={w} className="text-xs text-warning">{w}</p>)}
           {check.errors.length > 0 && <ul className="max-h-40 overflow-auto text-xs text-destructive">{check.errors.map((e: any, i: number) => <li key={i}>Line {e.line ?? "—"}: {e.error}</li>)}</ul>}
           <Table><THead><TR><TH>Line</TH><TH>Transaction</TH><TH>Event</TH><TH>Time (UTC)</TH><TH>Amount (cents)</TH><TH>Payment</TH><TH>Product</TH></TR></THead>
-            <TBody>{check.parsed.map((p: any) => <TR key={p.line}><TD>{p.line}</TD><TD>{p.transaction_id}</TD><TD>{p.event_type}</TD><TD className="text-xs">{p.event_time_utc}{p.ambiguous_time && " ⚠"}</TD>
+            <TBody>{check.parsed.map((p: any, n: number) => <TR key={`${p.line}-${n}`}><TD>{p.line}</TD><TD>{p.transaction_id}</TD><TD>{p.event_type}</TD><TD className="text-xs">{p.event_time_utc}{p.ambiguous_time && " ⚠"}</TD>
               <TD className="tabular">{p.gross_cents ?? "—"}</TD><TD>{p.payment_method ?? "—"}</TD><TD>{p.product ?? "—"}</TD></TR>)}</TBody></Table>
           <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setStep(2)}>Back</Button><Button onClick={run} disabled={busy}>{busy ? "Importing…" : "Import all rows"}</Button></div></>}
         {step === 4 && result && <>

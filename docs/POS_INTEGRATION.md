@@ -1,10 +1,9 @@
 # POS integration
 
-StoreVision does **not** assume any POS vendor and does not ship vendor-specific connectors. It ingests data through generic,
-read-only adapters and maps it into one canonical event model. **It never writes to a POS.**
-
-The POS used by the initial deployment is not yet known. Until its real export or API is examined, use the CSV wizard or the
-webhook/REST adapters. Vendor adapters will be written only against documented interfaces the owner is authorised to use.
+StoreVision ingests data through read-only adapters and maps it into one canonical event model. **It never writes to a POS.**
+Generic adapters cover any POS. The one vendor preset, **Lightspeed Restaurant O-Series**, reads its report exports (below).
+It was built from real exports supplied by the business, not from an API. Further vendor presets are written only against
+real exports or documented interfaces the owner is authorised to use.
 
 ## Adapters
 
@@ -105,6 +104,37 @@ req = urllib.request.Request(URL, body, {"Content-Type": "application/json", "X-
 urllib.request.urlopen(req)
 ```
 
+## Lightspeed Restaurant O-Series (report exports)
+
+Used by the initial deployment. No API: StoreVision reads two CSV reports the business exports from Lightspeed (Insights /
+Back Office), uploaded on the Integrations page or dropped into a folder. Each file is recognised by its columns; no column
+mapping is needed. Create the source with *Source format → Lightspeed Restaurant O-Series*, kind `csv` (upload) or `folder`
+(scheduled pick-up), and the store as the default location.
+
+| Report | Columns used | Becomes |
+|---|---|---|
+| **Sales Feed** | `SaleID`, `SaleNo`, `SaleDate`, `SiteName`, `TerminalName`, `Operator`, `LinkedSaleID`, `Net Amount`, `Tax Amount`, `Tip`, `Total` | A `completed` event per sale (transaction `SaleID`, gross = `Total` incl. tip, net, GST). A row with a negative `Total` is a refund: a `refunded` event on the sale named by `LinkedSaleID` (its own `SaleID` keeps refunds apart), on the terminal that took the refund |
+| **Deleted Orders** ("list of all deleted orders") | `Sale Number`, `Order Opened Time`, `Order Opened Staff Name`, `Register - Order Opened`, `Order Deleted Time`, `Order Deleted Staff Name`, `Register - Order Deleted`, `Deleted Order Value (ex. tax / tax / inc. tax)` | Transaction `deleted:<Sale Number>` with a `created` event (opening time and register; `derived`, because it comes from the deletion record) and a `deleted` event (deletion time, register, value) |
+
+- **Times** are local site time without an offset (`YYYY-MM-DD HH:MM:SS`) and are read as Australia/Sydney; the raw text is kept.
+  The `SaleNo` suffix (e.g. `1215061718`) appears to be the order's opening time in UTC (MMDDhhmmss). StoreVision does not rely on it.
+- **Locations**: the Deleted Orders report has no site column, so the integration's location is used. For a multi-site
+  Sales Feed, set `config.lightspeed.site_codes` (`{"Coogee": "COOGEE"}`); an unmapped site fails that row.
+- **Staff**: `* STAFF *` is treated as "no operator" (it identifies nobody); other values (e.g. `Admin`) are kept as the
+  operator reference. Staff-based rules (H, G, O) stay off unless the source is created with *the exports name individual
+  staff* ticked, which needs authorisation to use employee data.
+- **Customer data is not stored**: `CustomerName` is replaced by `[customer removed]` unless it is a delivery platform
+  (Uber Eats, DoorDash, Menulog, Deliveroo …), and `Notes` by `[removed]`, before the raw row, the stored copy of the file
+  or the preview are saved. The business's own export files are never modified.
+- **Capabilities**: completed sales, refunds and deleted orders. Not in these reports: payment methods, line items, item
+  voids, discounts, manager authorisation, drawer events, cash counts. Rules A (deleted *cash* order), C, D, F, G, I, L, M and N stay
+  unavailable. Rule **P (Deleted order, ≥ $10.00 by default)** covers deleted orders without a payment method; E and J cover
+  refunds; K covers trading hours.
+- **Daily routine**: export both reports for the previous day and upload them, or schedule the reports and save the
+  attachments into the watched folder. Re-importing overlapping days never duplicates records.
+- Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures.
+  The test suite uses synthetic rows in the same layout (`tests/test_lightspeed.py`, `frontend/e2e/lightspeed.js`).
+
 ## Simulator
 
 `app/seed/simulator.py` generates an event-stream CSV for a quick-service chicken shop (menu, lunch/dinner peaks, cash 5-cent
@@ -113,7 +143,7 @@ with an elevated anomaly rate). It goes through the **same** CSV mapping and ing
 
 ## Information needed from the store
 
-- POS brand, version and whether it has a documented export or API (and the terms of use)
+- POS brand, version and whether it has a documented export or API (and the terms of use) — Lightspeed O-Series: done
 - A sample export covering a day with known voids/deletions/refunds (with employee data minimised)
 - Whether deleted orders and line-item removals are exported at all — this decides which rules can work
 - Register / terminal identifiers and which camera covers each
