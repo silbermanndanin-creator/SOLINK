@@ -57,8 +57,17 @@ def overview(location_id: int | None = None, date_from: date | None = None, date
         w["high_severity"] += d["high_severity"]
     for w in weekly.values():
         w["exceptions_per_100"] = round(100 * w["exceptions"] / w["transactions"], 2) if w["transactions"] else None
+    # Some POS sources (e.g. Lightspeed report exports) carry no payment method or discounts: say so rather than $0.
+    from app.rules.engine import org_capabilities
+    has_payments = db.scalar(select(Transaction.id).where(Transaction.organisation_id == scope.org_id,
+                                                          Transaction.location_id.in_(loc_ids),
+                                                          Transaction.payment_method.is_not(None)).limit(1)) is not None
+    has_discounts = "discount_events" in org_capabilities(db, scope.org_id) or db.scalar(
+        select(Transaction.id).where(Transaction.organisation_id == scope.org_id, Transaction.location_id.in_(loc_ids),
+                                     Transaction.discount_cents > 0).limit(1)) is not None
     return {"period": {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "timezone": tz},
             "contains_demo_data": demo, "kpis": kpis(db, scope.org_id, loc_ids, start, end),
+            "pos_data": {"payment_methods": has_payments, "discounts": has_discounts},
             "hourly": hourly(db, scope.org_id, loc_ids, start, end, tz),
             "daily": [d for d in daily if d["date"] >= (date_to - timedelta(days=29)).isoformat()],
             "weekly_exceptions": sorted(weekly.values(), key=lambda w: w["week_start"]),

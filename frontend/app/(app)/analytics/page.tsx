@@ -18,8 +18,8 @@ import { addDays, dateTime, label, localDate, timeOnly, zonedToUtc } from "@/lib
 import { useApi } from "@/lib/hooks";
 
 const tooltipStyle = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 12 };
-const ZONE_LABEL: Record<string, string> = { occupancy: "Occupancy area", queue: "Queue area", after_hours: "After-hours area", counting_line: "Counting line", table: "Table (dirty-table timing, experimental)" };
-const ZONE_COLOR: Record<string, string> = { occupancy: "#0ea5e9", queue: "#f59e0b", after_hours: "#ef4444", counting_line: "#22c55e", table: "#a855f7" };
+const ZONE_LABEL: Record<string, string> = { occupancy: "Occupancy area", queue: "Queue area", after_hours: "After-hours area", counting_line: "Counting line", table: "Table (dirty-table timing, experimental)", bin: "Bin (overflow and bag changes, experimental)" };
+const ZONE_COLOR: Record<string, string> = { occupancy: "#0ea5e9", queue: "#f59e0b", after_hours: "#ef4444", counting_line: "#22c55e", table: "#a855f7", bin: "#dc2626" };
 type Tab = "overview" | "detections" | "motion" | "cameras";
 
 export default function AnalyticsPage() {
@@ -96,6 +96,16 @@ function Overview({ loc, tz, enabledCount, onSetup }: { loc: number; tz: string;
             <TD className="text-right tabular">{x.longest_minutes != null ? `${x.longest_minutes} min` : "—"}</TD>
             <TD className="text-right tabular">{x.marked_clean_at ? x.reoccupied : "—"}</TD>
             <TD className="text-xs">{!x.marked_clean_at ? <span className="text-warning">Not marked clean yet</span> : x.not_clear_since ? <span className="text-warning">Not cleared since {timeOnly(x.not_clear_since, tz)}</span> : "OK"}</TD></TR>)}</TBody></Table></CardContent></Card>}
+      {(s.data.bins ?? []).length > 0 && <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Bins (experimental)</CardTitle>
+        <CardDescription>Rubbish on or around the bin (its fill level inside can't be seen) and likely bag changes (someone at the bin for 30 s or more).</CardDescription></CardHeader><CardContent className="p-0">
+        <Table><THead><TR><TH>Bin</TH><TH className="text-right">Times not tidy</TH><TH className="text-right">Avg. to tidy</TH><TH className="text-right">Longest</TH><TH className="text-right">Likely bag changes</TH><TH>Last bag change</TH><TH>Now</TH></TR></THead>
+          <TBody>{s.data.bins.map((x: any) => <TR key={x.zone_id}><TD>{x.zone_name}<div className="text-xs text-muted-foreground">{x.camera_name}</div></TD>
+            <TD className="text-right tabular">{x.marked_clean_at ? x.times_overflowing : "—"}</TD>
+            <TD className="text-right tabular">{x.avg_minutes_to_tidy != null ? `${x.avg_minutes_to_tidy} min` : "—"}</TD>
+            <TD className="text-right tabular">{x.longest_minutes != null ? `${x.longest_minutes} min` : "—"}</TD>
+            <TD className="text-right tabular">{x.marked_clean_at ? x.bag_changes : "—"}</TD>
+            <TD className="text-xs">{x.last_bag_change ? dateTime(x.last_bag_change, tz) : "—"}</TD>
+            <TD className="text-xs">{!x.marked_clean_at ? <span className="text-warning">Not marked tidy yet</span> : x.not_tidy_since ? <span className="text-warning">Not tidy since {timeOnly(x.not_tidy_since, tz)}</span> : "OK"}</TD></TR>)}</TBody></Table></CardContent></Card>}
       {lines.length > 0 && <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Counting lines</CardTitle></CardHeader><CardContent className="p-0">
         <Table><THead><TR><TH>Camera</TH><TH>Line</TH><TH className="text-right">Entries</TH><TH className="text-right">Exits</TH></TR></THead>
           <TBody>{lines.map((x: any) => <TR key={x.zone_id}><TD>{x.camera_name}</TD><TD>{x.zone_name}</TD><TD className="text-right tabular">{x.totals.entries}</TD><TD className="text-right tabular">{x.totals.exits}</TD></TR>)}</TBody></Table></CardContent></Card>}
@@ -115,7 +125,7 @@ function Detections({ loc, tz }: { loc: number; tz: string }) {
   return <Card>
     <div className="flex flex-wrap items-end gap-3 border-b p-4">
       <Field label="Type"><Select value={f.event_type} onChange={(e) => { setF({ ...f, event_type: e.target.value }); setPage(1); }}>
-        <option value="after_hours_person">After hours</option><option value="person">People</option><option value="vehicle">Vehicles</option><option value="table_dirty">Tables not cleared</option><option value="">All</option></Select></Field>
+        <option value="after_hours_person">After hours</option><option value="person">People</option><option value="vehicle">Vehicles</option><option value="table_dirty">Tables not cleared</option><option value="bin_overflow">Bin not tidy</option><option value="bin_service">Bin bag changes</option><option value="">All</option></Select></Field>
       <Field label="Review"><Select value={f.review_status} onChange={(e) => { setF({ ...f, review_status: e.target.value }); setPage(1); }}>
         <option value="">Any</option><option value="unreviewed">Unreviewed</option><option value="valid">Confirmed</option><option value="false_positive">False positive</option></Select></Field>
       <p className="pb-2 text-xs text-muted-foreground">{ev.data?.note}</p>
@@ -277,7 +287,7 @@ function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
   const [clean, setClean] = useState<{ ok: boolean; text: string } | null>(null);
   const markClean = async (z: any) => {
     setClean(null);
-    try { await api(`/api/analytics/zones/${z.id}/mark-clean`, { method: "POST" }); setClean({ ok: true, text: `${z.name}: clean picture saved from the latest recording.` }); zones.reload(); }
+    try { await api(`/api/analytics/zones/${z.id}/mark-clean`, { method: "POST" }); setClean({ ok: true, text: `${z.name}: ${z.zone_type === "bin" ? "tidy" : "clean"} picture saved from the latest recording.` }); zones.reload(); }
     catch (e: any) { setClean({ ok: false, text: `${z.name}: ${e.message}` }); }
   };
   const isLine = draft.zone_type === "counting_line";
@@ -309,12 +319,13 @@ function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
         {err && <p className="text-xs text-destructive">{err}</p>}
         <p className="text-xs text-muted-foreground">{draft.zone_type === "queue" ? "Queue areas give queue length and an estimated wait from POS transactions." :
           draft.zone_type === "after_hours" ? "Only people in this area outside trading hours raise alerts." : draft.zone_type === "occupancy" ? "Counts people standing in the area." :
-          draft.zone_type === "table" ? "Outline just the table top (not the chairs). Then, when the table is clean and nobody is at it, press Mark clean: StoreVision times how long the table stays not cleared after people leave." : ""}</p>
+          draft.zone_type === "table" ? "Outline just the table top (not the chairs). Then, when the table is clean and nobody is at it, press Mark clean: StoreVision times how long the table stays not cleared after people leave." :
+          draft.zone_type === "bin" ? "Outline the bin's lid and a little floor around it. Then, with a fresh bag in, the lid shut and nobody there, press Mark tidy: StoreVision flags rubbish left on or around the bin and counts likely bag changes." : ""}</p>
         {clean && <p className={`text-xs ${clean.ok ? "text-success" : "text-destructive"}`}>{clean.text}</p>}
         <ul className="space-y-1">{(zones.data ?? []).map((z) => <li key={z.id} className="flex items-center justify-between rounded border px-2 py-1 text-xs">
           <span><span className="mr-1.5 inline-block size-2 rounded-full" style={{ background: ZONE_COLOR[z.zone_type] }} />{z.name} <span className="text-muted-foreground">({ZONE_LABEL[z.zone_type] ?? z.zone_type})</span>
-            {z.zone_type === "table" && <span className="block text-muted-foreground">{z.config.reference_at ? `Clean picture from ${dateTime(z.config.reference_at, undefined, false)}` : "Not marked clean yet"}
-              {" "}<button className="text-primary underline" onClick={() => markClean(z)}>Mark clean</button></span>}</span>
+            {(z.zone_type === "table" || z.zone_type === "bin") && <span className="block text-muted-foreground">{z.config.reference_at ? `${z.zone_type === "bin" ? "Tidy" : "Clean"} picture from ${dateTime(z.config.reference_at, undefined, false)}` : z.zone_type === "bin" ? "Not marked tidy yet" : "Not marked clean yet"}
+              {" "}<button className="text-primary underline" onClick={() => markClean(z)}>{z.zone_type === "bin" ? "Mark tidy" : "Mark clean"}</button></span>}</span>
           <Button size="icon" variant="ghost" className="size-7" aria-label={`Delete ${z.name}`} onClick={async () => { await api(`/api/analytics/zones/${z.id}`, { method: "DELETE" }); zones.reload(); }}><Trash2 className="size-3.5" /></Button></li>)}</ul>
       </div>
     </div></DialogContent></Dialog>;

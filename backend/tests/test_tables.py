@@ -117,3 +117,68 @@ def test_table_left_dirty_until_cleared(world, client, db, tmp_path):
     r = client.put(f"/api/analytics/zones/{zid}", headers=world.h, json={"name": "Table 4", "zone_type": "table", "polygon": moved})
     assert r.status_code == 200 and "reference_at" not in r.json()["config"]
     assert not vision.table_reference_path(cam, zid).exists()
+
+
+BIN = [[0.4375, 0.5556], [0.5625, 0.5556], [0.5625, 0.8333], [0.4375, 0.8333]]  # 280..360 x 200..300 at 640x360
+
+
+def _bin_scene(path: Path, seconds: int, *, rubbish: str = "0", person: str = "0") -> Path:
+    """A red bin; `rubbish` puts a bag on its lid, `person` stands someone over it."""
+    img = get_settings().models_dir / "test_person.jpg"
+    f = ("[0:v]drawbox=x=290:y=210:w=60:h=80:color=0x9a1a1a:t=fill,"
+         f"drawbox=x=300:y=205:w=40:h=30:color=0xe8e8e8:t=fill:enable='{rubbish}'[bg];"
+         f"[1:v]scale=200:-2[p];[bg][p]overlay=x=220:y=170:enable='{person}'")
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    f"color=c=0x505050:size=640x360:duration={seconds}:rate=10", "-i", str(img), "-filter_complex", f,
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-t", str(seconds), str(path)], check=True)
+    return path
+
+
+def test_bin_watcher_overflow_and_bag_changes(monkeypatch):
+    monkeypatch.setattr(vision, "BIN_MIN_S", 20)
+    w = vision.BinWatcher()
+    for i in range(5):
+        w.update(i, False, False, 0.0)
+    for i in range(5, 40):         # rubbish on the lid, nobody there
+        w.update(i, False, False, 0.3)
+    for i in range(40, 43):        # a customer drops something in: too short to be a bag change
+        w.update(i, True, True, None)
+    for i in range(43, 50):
+        w.update(i, False, False, 0.3)
+    for i in range(50, 85):        # staff at the bin for 35 s, with one missed detection
+        w.update(i, True, i != 60, None)
+    for i in range(85, 110):
+        w.update(i, False, False, 0.0)
+    eps, visits = w.finish(110)
+    assert [(e.start, e.end, e.outcome) for e in eps] == [(5.0, 85.0, "tidied")]
+    assert [(v.start, v.end) for v in visits] == [(50, 84)]
+
+
+@needs_models
+def test_bin_overflow_and_bag_change(world, client, db, tmp_path, monkeypatch):
+    monkeypatch.setattr(vision, "BIN_MIN_S", 20)
+    cam = world.cam
+    client.patch(f"/api/analytics/cameras/{cam.id}", headers=world.h, json={"enabled": True, "acknowledge_privacy": True})
+    zid = client.post(f"/api/analytics/cameras/{cam.id}/zones", headers=world.h,
+                      json={"name": "Red bin", "zone_type": "bin", "polygon": BIN}).json()["id"]
+    t0 = datetime(2026, 12, 4, 12, 0, tzinfo=SYD).astimezone(timezone.utc)
+    _segment(db, world, cam, _bin_scene(tmp_path / "tidy.mp4", 4), t0 - timedelta(minutes=5), 4)
+    r = client.post(f"/api/analytics/zones/{zid}/mark-clean", headers=world.h)
+    assert r.status_code == 200, r.text
+    db.refresh(cam)
+    cam.analytics_ack_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    db.commit()
+    # 5 s: a bag left on the lid; 40–75 s: someone at the bin (bag change); after that tidy
+    _segment(db, world, cam, _bin_scene(tmp_path / "bin.mp4", 95, rubbish="between(t,5,75)", person="between(t,40,75)"), t0, 95)
+    r = vision.run_analysis(db)
+    assert r["errors"] == 0, r
+    over = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == zid, VideoEvent.event_type == "bin_overflow")))
+    assert len(over) == 1 and over[0].details["outcome"] == "tidied", [(e.start_at, e.end_at, e.details) for e in over]
+    assert abs((over[0].start_at - (t0 + timedelta(seconds=5))).total_seconds()) <= 3
+    assert abs((over[0].end_at - (t0 + timedelta(seconds=75))).total_seconds()) <= 4
+    visits = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == zid, VideoEvent.event_type == "bin_service")))
+    assert len(visits) == 1 and 30 <= visits[0].details["duration_s"] <= 37
+    s = client.get(f"/api/analytics/summary?location_id={world.loc.id}&date=2026-12-04", headers=world.h).json()
+    b = next(x for x in s["bins"] if x["zone_id"] == zid)
+    assert b["times_overflowing"] == 1 and b["bag_changes"] == 1 and b["not_tidy_since"] is None and b["last_bag_change"]
+    assert any("Bin checks are experimental" in n for n in s["notes"])

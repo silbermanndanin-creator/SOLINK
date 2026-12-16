@@ -12,7 +12,7 @@ merged in PRs #1–#3.
 - Asked for at the store: staff movement through the rear door, customer wait time, line length at peak, how long
   tables stay dirty, bin overflow. Line length (queue areas) and wait time (Little's law with POS transactions) already
   existed. Per-person time away through the rear door was declined: it needs following an identifiable employee
-  (excluded: no identity tracking or per-person scores); the owner chose to skip the rear door. Bin overflow: later.
+  (excluded: no identity tracking or per-person scores); the owner chose to skip the rear door.
 - New zone type **table**: outline the table top, press **Mark clean** (saves a small grey crop of the table from the
   latest recording; refused if someone is at it). Analysis compares the table with that picture only while no person
   overlaps it, and records how long it stays not clean after people leave (`table_dirty` events: cleared, reoccupied or
@@ -21,6 +21,21 @@ merged in PRs #1–#3.
 - Known limits: moved chairs, tablecloths and lighting changes can read as not clean (re-mark clean); the wait estimate
   counts online orders as served (reads low). Not yet tried on the store's real dining footage.
 - Tests: `test_tables.py` (3), `e2e/tables.js` passed; full backend suite 109 passed.
+
+### Bin check (experimental) — implemented and tested
+- New zone type **bin**: outline the bin lid plus a little floor around it, press **Mark tidy** with a fresh bag in, the
+  lid shut and nobody there. Same comparison as tables: while nobody stands at the bin, a picture that differs from the
+  tidy one for ≥ 3 min is a `bin_overflow` event (tidied or still open). A person standing over the bin (≥ 25% of its
+  outline) for ≥ 30 s is a `bin_service` event ("likely bag change"). Overview shows a Bins card (times not tidy,
+  average and longest time to tidy, not tidy since, likely bag changes, last one). Nothing about people is stored.
+- Limits: a bin that fills without spilling over or lifting the lid may never look different; a long chat beside the
+  bin reads as a bag change. Not yet tried on the store's real footage.
+- Tests: `test_tables.py` +2 (watcher, synthetic bin video with overflow and a bag change).
+
+### Overview: cash, card and discounts
+- Lightspeed's Sales Feed and Deleted Orders reports have no payment method or discount columns, so those cards showed
+  $0.00. The overview now returns `pos_data` and the cards say "Not in your POS reports" when no imported sale has a
+  payment method (or discount). A Lightspeed report with payment types would be needed to fill them.
 
 ### Live at the store (16 Dec 2026)
 - All 8 cameras online and recording during trading hours (cap 200 GB); NVR password changed after it appeared in a log.

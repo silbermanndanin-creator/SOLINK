@@ -179,7 +179,7 @@ and import just the Lightspeed reports from it, so the daily job is one click on
 4. After the first scheduled email arrives, **Check now** (or wait 5 minutes): the import history shows
    `email: <file>.csv` rows. StoreVision never changes or deletes anything in the mailbox.
 
-## 5c. Video analytics: queue, wait time and tables
+## 5c. Video analytics: queue, wait time, tables and bin
 
 Analytics run on the store PC only and are off for every camera until you turn them on. Turn them on only for the
 cameras you need (each one uses CPU):
@@ -193,6 +193,9 @@ cameras you need (each one uses CPU):
 3. Results appear a few minutes behind real time, from footage recorded after step 1. **Overview** → *Tables
    (experimental)* shows how often each table was left, how long until it was cleared, and any table not cleared now.
    If a table shows "not cleared" when it is clean (chairs moved, tablecloth, lights), press **Mark clean** again.
+4. **Bin** (on the camera that sees it, e.g. **COUNTER**): **Zones** → Type *Bin* → outline the bin's lid plus a little
+   floor around it → **Save zone**. With a fresh bag in, the lid shut and nobody near it, press **Mark tidy**.
+   **Overview** → *Bins (experimental)* shows how often the bin area looked overfull and likely bag changes.
 
 Staff should know about camera analytics as part of your workplace surveillance notice.
 
