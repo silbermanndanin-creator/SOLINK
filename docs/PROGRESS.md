@@ -1,11 +1,49 @@
 # Progress
 
-_Last updated: 2026-12-15 — end of Phase 3._
+_Last updated: 2026-12-16 — end of Phase 4._
 
 ## Current state
 
-**Phases 1, 2 and 3 are complete and validated.** Phase 4 (on-premises computer vision) has not started. Branch:
-`claude/happy-cannon-5psyxz`. Phase 1 merged in PR #1, Phase 2 in PR #2.
+**Phases 1–4 are complete and validated.** All roadmap phases are done; what remains is real-world integration (see
+*Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
+merged in PRs #1–#3.
+
+### Phase 4 — implemented and tested
+- **Opt-in per camera** (`/api/analytics`, Video Analytics page): off by default; enabling needs `analytics.manage` and an
+  acknowledgement of the privacy conditions, recorded with name and time. Only segments that start after it are analysed.
+  New permissions `analytics.view` (owner, LP manager, store manager) and `analytics.manage` (owner, LP manager).
+- **Engine** (`services/vision.py`): recorded segments → FFmpeg frames at 2 fps → motion grid (16×9) → YOLOX tiny via ONNX
+  Runtime on CPU (motion-gated) → people and vehicles (car, motorcycle, bus, truck) → zones by foot point, counting lines
+  with a 3-second in-memory tracker → per-minute `analytics_samples` and presence `video_events`. Claims use
+  `SKIP LOCKED`; failures are recorded per segment. Runs in Celery beat every 60 s (`analytics_run`), or
+  `python -m app.cli analytics-run --loop 30` (dev-run starts it with the relay).
+- **Models**: `scripts/fetch-models.sh` / `app.cli fetch-models` download YOLOX (Apache-2.0) and YuNet (MIT) from GitHub
+  and check pinned SHA-256s; the Docker image fetches them at build (`FETCH_MODELS`). Licences in THIRD_PARTY_LICENSES.md.
+- **Zones**: occupancy, queue, after-hours area, counting line (with an "in" side); drawn on the latest recorded frame.
+- **Overview**: people average/peak per camera and zone, queue length with an estimated wait (Little's law with completed
+  transactions per minute at mapped registers, else the location), line entries/exits, after-hours count.
+- **Motion search**: drag an area, choose a time window; results come from the stored motion bitmaps and link to playback.
+- **Detections**: list with filters, review (unreviewed / confirmed / false positive, audited), face-blurred snapshots for
+  after-hours detections, Footage links that open Playback at the moment (`/playback?camera=&t=`); Playback shows blue
+  detection ticks on the timeline.
+- **After-hours alerts**: a person outside trading hours (handles spans past midnight; no hours → no alerts) creates an
+  `after_hours_person` event with a thumbnail (faces via YuNet and the top of each person box blurred) and a notification
+  to `analytics.view` users at the location, at most one per camera per 15 minutes.
+- **Automatic face blurring** in redaction (checkbox in the Redact dialog, `auto_faces`): YuNet on every frame, boxes held
+  8 frames, pixelate + blur; the derivation and manifest record the model and hash and warn that faces can be missed.
+- **Retention**: `analytics` (samples, 400 days), `analytics_events` (detections and thumbnails, 90 days).
+- Migration `0006`. Version 0.4.0.
+
+### Phase 4 test results
+- `pytest` with relay and models: **78 passed**; without a relay, 67 passed and 11 skipped. 8 new tests in `test_analytics.py`.
+- `tsc --noEmit` clean; `next build` OK (16 routes).
+- `e2e/analytics.js` passed (enable with acknowledgement, zones drawn in the browser, 3 synthetic recordings analysed,
+  3 line entries counted, detections reviewed list, playback deep link, motion search). `e2e/investigations.js` passed with
+  automatic face blurring ticked. `e2e/smoke.js` passed.
+
+### Phase 4 bugs found and fixed
+- FFmpeg `drawbox` does not evaluate `t` in x/y, so the motion test video was static; it now uses `overlay`.
+- The analytics tab bar was not exposed as tabs to assistive technology; it now has `tablist`/`tab` roles.
 
 ### Phase 3 — implemented and tested
 - **Cases** (`/api/investigations`, Investigations page): reference `INV-YYYY-NNNNN`; title, description, priority,
@@ -144,8 +182,14 @@ _Last updated: 2026-12-15 — end of Phase 3._
   export ask the relay directly and are not affected.
 - Joined clips play back to back across gaps; the gaps are documented in the manifest (`clip_layout`) and not padded.
 - The demo has no historical footage. Demo cameras record a test pattern from the moment the relay starts.
-- Redaction is manual: rectangles apply to the whole clip (no time ranges or tracking) and there is **no automatic face
-  blurring**, which needs a detector (Phase 4). Redacted copies are re-encoded, so they are not bit-identical to the source.
+- Manual redaction rectangles apply to the whole clip (no time ranges or tracking). Automatic face blurring can miss small,
+  turned or covered faces; check before sharing. Redacted copies are re-encoded, so they are not bit-identical to the source.
+- Analytics runs on recorded main-stream segments, so results lag recording by about one segment (minutes); there is no
+  live analysis, no sub-stream decoding and no GPU support. CPU capacity per camera has not been load-tested.
+- Counts are estimates. Accuracy was only checked on a synthetic scene (one photo moving across a frame), not on real
+  store footage; fisheye or top-down cameras may need a different model. No dwell time per person.
+- Frigate integration was not built (optional in the brief; deferred).
+- Detections are listed once for the whole picture and again for each zone the person was in.
 - No PDF reports or case summaries; packages are zip + JSON/CSV. Evidence is stored on local disk, not object storage
   with object lock.
 - Share links only work for recipients who can reach the web app (see DEPLOYMENT.md); nothing is exposed by default.
@@ -162,10 +206,9 @@ _Last updated: 2026-12-15 — end of Phase 3._
 - Legal review per COMPLIANCE.md before any real deployment
 - Explicit authorisation before connecting to production POS/cameras or importing real employee data
 
-## Next steps (Phase 4 — on-premises computer vision, opt-in)
-1. Licence review of the runtime (ONNX Runtime) and detection models before including them.
-2. Motion search on recordings; anonymous person/vehicle detection on sub-streams; people counting, queue length,
-   after-hours presence alerts. Optional automatic face blurring for redaction, built on the same detector.
+## Next steps
+1. Real-world validation (needs the details above and explicit authorisation): run Compose on a Docker host, connect
+   real cameras/NVR and the POS export, measure analytics accuracy and CPU load on real footage.
+2. Deferred items (ROADMAP.md): Frigate integration, live/sub-stream analysis, GPU providers, WebRTC, ONVIF, PDF case
+   summaries, APP 12/13 request workflow, surveillance-notice tracking, object-lock evidence storage, SSO, CSP.
 3. Hard exclusions remain: no facial recognition, biometrics, emotion recognition, cross-camera identity or person scores.
-4. Still outstanding: PDF case summaries, APP 12/13 request workflow, surveillance-notice tracking; run Compose on a
-   Docker host; test with real cameras/NVR and POS once details are provided and use is authorised.

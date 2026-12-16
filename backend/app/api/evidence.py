@@ -241,8 +241,9 @@ class RegionIn(BaseModel):
 
 
 class RedactIn(BaseModel):
-    regions: list[RegionIn] = Field(min_length=1, max_length=20)
+    regions: list[RegionIn] = Field(default_factory=list, max_length=20)
     mode: str = Field(default="blur", pattern="^(blur|box)$")
+    auto_faces: bool = False  # also blur faces found by the on-premises face detector
     reason: str = Field(min_length=5, max_length=1000)
     title: str | None = Field(default=None, max_length=200)
     investigation_id: int | None = None  # link the redacted copy to this case
@@ -260,7 +261,7 @@ def redact(clip_id: int, body: RedactIn, scope: Scope = Depends(require("video.e
             raise HTTPException(409, "the investigation is closed")
     try:
         clip = redact_clip(orig, [Region(**r.model_dump()) for r in body.regions], body.mode, user_id=scope.user.id,
-                           reason=body.reason.strip(), title=body.title)
+                           reason=body.reason.strip(), title=body.title, auto_faces=body.auto_faces)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     db.add(clip)
@@ -268,6 +269,7 @@ def redact(clip_id: int, body: RedactIn, scope: Scope = Depends(require("video.e
     audit(db, action="video.redacted", org_id=scope.org_id, user_id=scope.user.id, entity_type="saved_clip",
           entity_id=clip.id, ip=scope.ip, details={"original_clip_id": orig.id, "original_sha256": orig.sha256,
                                                    "sha256": clip.sha256, "mode": body.mode, "regions": len(body.regions),
+                                                   "auto_faces": body.auto_faces,
                                                    "reason": body.reason.strip()})
     if inv:
         from app.api.investigations import EvidenceRef, _add_evidence

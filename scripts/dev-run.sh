@@ -16,6 +16,8 @@ PIDS="$API"
 if [[ -n "${SV_MEDIA_RELAY_API_URL:-}" ]]; then
   (cd backend && .venv/bin/python -m app.cli media-maintenance --loop 30 >/dev/null) &
   PIDS="$PIDS $!"
+  (cd backend && .venv/bin/python -m app.cli analytics-run --loop 30) &
+  PIDS="$PIDS $!"
 fi
 trap 'kill $PIDS' EXIT
 (cd frontend && SV_API_URL=http://localhost:8000 npm run dev)

@@ -122,3 +122,26 @@ Audio is off for every camera by default. Turning it on (Locations → camera �
 requires `audio_legal_acknowledgement: true`. Recording private conversations can be an offence, for example under the
 NSW *Surveillance Devices Act 2007*. Get legal advice, put up signage, and never record audio in private areas. See
 COMPLIANCE.md.
+
+## 9. Video analytics (optional, per camera)
+
+Analytics is **off** for every camera until someone with `analytics.manage` enables it on *Video Analytics → Cameras &
+zones* and confirms the privacy conditions (signage and staff notices cover automated counting, no private areas, counts
+only, not used to judge individual staff). Their name and the time are recorded; only footage recorded after that time is
+analysed.
+
+1. Install the models once: `scripts/fetch-models.sh` (Docker images do this at build time).
+2. Enable the camera and choose what to count (people, vehicles) and whether to raise after-hours alerts.
+3. Draw zones on the latest recorded frame:
+   - **Queue area**: people standing in it give queue length; with registers mapped to the camera (section 3), the
+     overview shows an estimated wait from completed transactions per minute.
+   - **Occupancy area**: people standing in it.
+   - **After-hours area**: only people in it raise after-hours alerts (otherwise the whole picture is used).
+   - **Counting line**: two points; the arrow shows the "in" side. Crossings towards it are entries.
+   People are placed by the bottom of their box (their feet), so draw areas on the floor.
+4. Results appear a few minutes after recording (analysis follows recording segments). *Motion search* finds periods
+   with movement in an area of the picture you drag, for example a till drawer or a back door.
+
+Counts are estimates from an automatic detector: occlusion, crowds, poor light, fisheye lenses and very high or low
+mounting reduce accuracy. After-hours alerts depend on the location's trading hours; a location without trading hours
+never raises them. Check footage before acting on any detection.

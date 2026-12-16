@@ -28,6 +28,7 @@ data sources stay on the store LAN; only the web UI is published, and only behin
 | `beat` | Celery beat | Schedules (folder scan, evaluation sweep, reports, retention). |
 | `db` | PostgreSQL 16 | System of record. Append-only triggers on event, review and audit tables. |
 | `redis` | Valkey 8 (Redis protocol) | Broker, rate-limit counters. Optional in dev (in-memory fallback). |
+| analytics | ONNX Runtime (CPU) + OpenCV + FFmpeg, in the `worker` (`analytics_run` every 60 s) | Opt-in, on-premises analysis of recorded segments: motion index, anonymous person/vehicle counts, zones, after-hours alerts. Models fetched at build time with pinned SHA-256. |
 | `mediamtx` | MediaMTX v1.22.1 (MIT) + FFmpeg | Pulls RTSP cameras (paths `cam-<id>` configured by the API through the Control API), strips audio by default, records fMP4 segments to the shared `recordings` volume, serves HLS and a playback API. **Internal network only**: browsers never reach it; the API proxies live HLS and recorded fMP4/MP4 after checking a short-lived per-camera JWT. |
 
 ## POS pipeline
@@ -87,6 +88,10 @@ share ──▶ EvidenceShareLink (token hash, expiry, download limit, passcode)
 redact ──▶ FFmpeg blur/box filter graph over chosen regions ──▶ new SavedClip (is_redacted, derived_from_clip_id, derivation)
 ```
 
+Redaction can add automatic face blurring: frames are decoded through the manual-region filter graph, YuNet finds face
+boxes on each frame (held for 8 frames to cover misses), the boxes are pixelated and blurred, and the result is encoded
+with libx264 (no audio). The derivation records the model, its SHA-256 and frame counts.
+
 Chain of custody is the audit log filtered to the case and its exports (created, evidence added/removed, notes, status
 changes, exports, links created/revoked, downloads with IP and user agent). It is copied into each package.
 
@@ -121,3 +126,25 @@ append-only audit log.
 | MediaMTX for video | MIT-licensed and maintained. It covers RTSP ingest, recording, HLS and playback, so no custom media server is needed. |
 | Relay behind the API proxy | One origin; the API, not the relay, enforces RBAC, location scope, playback windows and audit. The relay has its own password and is never exposed. |
 | Recording index from the filesystem | `video_segments` is rebuilt from what is actually on disk (idempotent scan, ffprobe durations), so coverage reflects real footage; the relay's live list is used for playback/export spans. |
+
+## Video analytics (Phase 4)
+
+```
+camera opt-in (analytics.manage + privacy acknowledgement; ack time recorded)
+complete VideoSegment with start_at >= ack time ──▶ _claim() (SELECT … FOR UPDATE SKIP LOCKED; stale claims retried after 30 min)
+  ──▶ ffmpeg → raw frames at 2 fps, 640 px wide
+  ──▶ motion: 160×90 grey diff → 16×9 cell bitmap per frame ──▶ MotionIndex (bit-packed per segment)
+  ──▶ detector (YOLOX, ONNX Runtime CPU), only on motion, within 10 s of a person, or every 30 s
+        person; car/motorcycle/bus/truck → vehicle; confidence threshold per camera; NMS
+  ──▶ zones by foot point (occupancy, queue, after-hours area); counting lines with a 3 s in-memory tracker (never stored)
+  ──▶ AnalyticsSample per camera × zone × minute (upsert: samples, people sum/max, vehicles max, entries, exits)
+  ──▶ VideoEvent presence episodes (merged across segments within 10 s); outside trading hours → after_hours_person
+        with a thumbnail (faces via YuNet and the top of each person box blurred) and a notification to analytics.view users
+```
+
+- `/api/analytics/summary` turns samples into per-camera and per-zone series. The queue wait estimate uses Little's law:
+  average queue length ÷ completed transactions per minute (registers mapped to the camera, else the whole location).
+- `/api/analytics/motion-search` reads the bitmaps: it ANDs the chosen region's cells, merges hits within a gap, and
+  returns periods with links to playback. It never decodes video.
+- Analysis follows recording, so results lag by about one segment. Nothing leaves the server. Failures are recorded
+  per segment (`analysis_error`) and not retried in a loop.

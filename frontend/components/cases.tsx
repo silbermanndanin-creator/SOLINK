@@ -89,6 +89,7 @@ export function RedactDialog({ clip, investigationId, onClose, onDone }: { clip:
   const [draft, setDraft] = useState<Rect | null>(null);
   const [start, setStart] = useState<{ x: number; y: number } | null>(null);
   const [mode, setMode] = useState("blur");
+  const [faces, setFaces] = useState(false);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,12 +107,12 @@ export function RedactDialog({ clip, investigationId, onClose, onDone }: { clip:
   const save = async () => {
     setBusy(true); setErr(null);
     try {
-      await api(`/api/media/clips/${clip.id}/redact`, { json: { regions: rects, mode, reason, investigation_id: investigationId } });
+      await api(`/api/media/clips/${clip.id}/redact`, { json: { regions: rects, mode, reason, auto_faces: faces, investigation_id: investigationId } });
       onDone();
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return <Dialog open onOpenChange={(o) => !o && onClose()}><DialogContent className="max-w-3xl" title="Create a redacted copy"
-    description="Drag on the video to mark areas to obscure (for example customers' faces). Regions apply to the whole clip. The copy is re-encoded without audio and labelled as a derivative; the original stays unchanged.">
+    description="Drag on the video to mark areas to obscure, and/or blur faces automatically. Drawn regions apply to the whole clip. The copy is re-encoded without audio and labelled as a derivative; the original stays unchanged.">
     <div className="space-y-3">
       <div ref={box} className="relative aspect-video touch-none select-none overflow-hidden rounded bg-black" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
         <video src={clip.download_url} className="pointer-events-none size-full object-contain" muted controls={false} autoPlay loop playsInline />
@@ -122,14 +123,15 @@ export function RedactDialog({ clip, investigationId, onClose, onDone }: { clip:
         <span>{rects.length} region(s)</span>
         {rects.length > 0 && <Button size="sm" variant="ghost" onClick={() => setRects(rects.slice(0, -1))}>Undo last</Button>}
         {rects.length > 0 && <Button size="sm" variant="ghost" onClick={() => setRects([])}>Clear</Button>}
-        <span className="ml-auto">Automatic face blurring is not available; regions are drawn by you.</span>
+        <label className="ml-auto flex items-center gap-1.5 text-foreground"><input type="checkbox" checked={faces} onChange={(e) => setFaces(e.target.checked)} />
+          Also blur faces automatically (on-premises detector; check the result, it can miss faces)</label>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Method"><Select value={mode} onChange={(e) => setMode(e.target.value)}><option value="blur">Blur</option><option value="box">Solid box</option></Select></Field>
         <Field label="Reason (recorded)" className="sm:col-span-2"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer faces obscured for insurer" /></Field>
       </div>
       {err && <p className="text-xs text-destructive">{err}</p>}
-      <div className="flex justify-end"><Button onClick={save} disabled={busy || !rects.length || reason.trim().length < 5}>{busy ? "Encoding…" : "Create redacted copy"}</Button></div>
+      <div className="flex justify-end"><Button onClick={save} disabled={busy || (!rects.length && !faces) || reason.trim().length < 5}>{busy ? "Encoding…" : "Create redacted copy"}</Button></div>
     </div></DialogContent></Dialog>;
 }
 

@@ -33,6 +33,8 @@
 | Security of information | See SECURITY.md | Implemented, see known gaps |
 | Disclosure to third parties (police, insurers) | Evidence packages with a stated purpose; share links that expire, are download-limited, optionally passcode-protected, and need an acknowledgement for unredacted footage; every download audited; manual redaction of bystanders | Implemented + tested. Whether a disclosure is lawful is a decision for the business (see question 6) |
 | Investigations | Cases record evidence, notes, findings and who did what; a finding against a person needs `exceptions.finalize` and a written summary; the package states that exceptions are not findings | Implemented + tested. Procedural fairness (a chance to respond) is a workplace process outside the software |
+| Video analytics (Phase 4) | Off by default per camera. Enabling needs `analytics.manage` and a recorded acknowledgement (name and time) of conditions: signage and notices cover analytics, no private areas, people counts only, not used to judge individual employees. Only footage recorded after the acknowledgement is analysed, on the server (no cloud). Outputs are anonymous counts, presence episodes and line crossings; no identities, no faces stored, no tracks kept after a segment (a 3-second in-memory tracker counts line crossings). After-hours snapshots have faces and heads blurred. Detections are labelled "possible" and have a review status; they are prompts, not findings. Retention: aggregates 400 days, detections and snapshots 90 days | Implemented + tested (`test_analytics.py`, `e2e/analytics.js`). Whether analytics counts need specific notice wording is question 7 |
+| Face blurring for disclosure | Optional automatic face blurring in redacted copies uses a face *detector* (YuNet) only: it finds face boxes to obscure and computes no embeddings or identity. It can miss faces (small, turned, occluded), so the dialog and manifest say to check the result before sharing | Implemented + tested (`test_redaction_blurs_faces_automatically`) |
 | Access / correction requests (APP 12/13) | Search by date/register; export of a person's records is manual for now | Partial |
 
 ## Go-live checklist (per location)
@@ -43,6 +45,7 @@
 - [ ] Visible signage at every entrance (customers and staff)
 - [ ] Every camera is visible; none covers toilets, change rooms, showers or rest/break areas where privacy is expected
 - [ ] Audio disabled on cameras and NVR
+- [ ] If video analytics is enabled on a camera: notices and signage mention automated counting; the camera does not cover private or break areas; managers know counts are estimates and are not used to assess individual staff
 - [ ] Privacy policy and collection notice updated to cover CCTV + POS analytics, purposes, retention, access requests
 - [ ] Workplace policy states how exceptions are reviewed and that no action is taken without investigation and a chance to respond
 - [ ] Retention periods agreed and configured; legal-hold process defined
@@ -59,4 +62,5 @@
 4. Whether exception reviews and their notes are "surveillance records" with additional use/disclosure limits.
 5. Retention periods appropriate for footage used in a workplace investigation or police referral.
 6. Requirements before sharing footage with police or insurers, and how to document it.
-7. Whether customer-facing signage wording must mention POS linkage or analytics (Phase 4).
+7. Whether customer-facing signage and the workplace surveillance notice must mention POS linkage or automated video analytics (people counting, after-hours detection).
+8. Whether anonymous people counts and line crossings are personal information in this setting (they are derived from footage of identifiable people, even though no identity is kept).

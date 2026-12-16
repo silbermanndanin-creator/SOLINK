@@ -34,7 +34,7 @@ from app.services.audit import audit
 from app.services.playback import coverage
 
 router = APIRouter(prefix="/api/media", tags=["video"])
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$")
 
 
@@ -234,7 +234,7 @@ def clip_out(c: SavedClip, cam: Camera | None = None) -> dict:
             "manifest_sha256": c.manifest_sha256, "transaction_id": c.transaction_id,
             "exception_id": c.exception_event_id, "retain_until": iso(c.retain_until), "created_at": iso(c.created_at),
             "is_redacted": c.is_redacted, "derived_from_clip_id": c.derived_from_clip_id, "retention_hold": c.retention_hold,
-            "derivation": ({k: v for k, v in c.derivation.items() if k in ("mode", "regions", "reason", "audio")}
+            "derivation": ({k: v for k, v in c.derivation.items() if k in ("mode", "regions", "reason", "audio", "auto_faces")}
                            if c.derivation else None),
             "download_url": f"/api/media/clips/{c.id}/download" if c.status == "ready" else None,
             "manifest_url": f"/api/media/clips/{c.id}/manifest" if c.manifest_path else None}

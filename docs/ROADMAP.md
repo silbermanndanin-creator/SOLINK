@@ -29,17 +29,25 @@ custody, SHA-256 manifest); expiring, passcode-protected, download-limited share
 labelled derivatives; location comparison report; investigation summary in reports (AT8).
 
 Deferred from Phase 3:
-- Automatic face blurring (needs an on-premises detector; Phase 4). Redaction is manual rectangles over the whole clip.
+- ~~Automatic face blurring~~ (done in Phase 4)
 - Time-ranged or tracked redaction regions
 - PDF reports and case summaries; per-user notification preferences; webhook notification channel
 - Access/correction request workflow (APP 12/13); surveillance-notice tracking per location
 - Evidence storage on object storage (S3-compatible) with object lock
 
-## Phase 4 — Computer vision (on-premises, opt-in)
-- Motion search on recordings; anonymous person/vehicle detection on sub-streams (ONNX Runtime, licence-reviewed models)
-- Anonymous people counting, queue length/wait time, after-hours presence alerts
-- Optional Frigate integration
-- Hard exclusions: facial recognition, biometrics, emotion recognition, cross-camera identity tracking, employee scoring
+## Phase 4 — Computer vision (on-premises, opt-in) ✅ (complete, see PROGRESS.md)
+Per-camera opt-in with a recorded privacy acknowledgement; analysis of recorded footage on the server (ONNX Runtime CPU,
+YOLOX Apache-2.0, pinned SHA-256); motion index and motion search by area of the picture; anonymous person and vehicle
+counts per minute, zones (occupancy, queue, after-hours area, counting line); queue wait estimate from POS transactions;
+after-hours presence alerts with face-blurred snapshots; detections with review and playback deep links; automatic face
+blurring in redactions (YuNet detection, MIT). Hard exclusions kept: no facial recognition, biometrics, emotion
+recognition, cross-camera identity tracking or employee scoring.
+
+Deferred from Phase 4:
+- Frigate integration (optional; would import Frigate events as detections)
+- Live (real-time) analysis and sub-stream decoding; today analysis follows recording segments (minutes of delay)
+- GPU execution providers (CUDA/OpenVINO); dwell time per person (needs longer-lived anonymous tracks)
+- Face blurring in live view; time-ranged or tracked manual redaction regions
 
 ## Real-world integration blockers
 - POS vendor, version and export/API capabilities (especially deleted-order and line-void events)

@@ -1,7 +1,7 @@
 """Cameras, streams, health, zones, registers, mappings, calibrations and recorded video."""
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, LargeBinary, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +28,12 @@ class Camera(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     recording_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     audio_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # off by default (compliance)
+    # On-premises video analytics (Phase 4): off by default; enabling records who acknowledged the privacy conditions.
+    analytics_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    analytics_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    analytics_ack_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL",
+                                                                                  name="fk_camera_analytics_ack_by"))
+    analytics_ack_at: Mapped[datetime | None] = tstz()
     last_seen_at: Mapped[datetime | None] = tstz()
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = created_at_col()
@@ -65,9 +71,11 @@ class CameraZone(Base):
     id: Mapped[int] = pk()
     camera_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
-    zone_type: Mapped[str] = mapped_column(String(40), nullable=False)  # waiting_area|entrance|front_counter|kitchen|restricted
+    # occupancy | queue | after_hours (polygons) or counting_line (two points; config.in_side = "left"|"right")
+    zone_type: Mapped[str] = mapped_column(String(40), nullable=False)
     polygon: Mapped[list] = mapped_column(JSONB, nullable=False)  # [[x,y], ...] normalised 0..1
     config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
 class Register(Base):
@@ -129,6 +137,50 @@ class VideoSegment(Base):
     complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     retention_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    analysed_at: Mapped[datetime | None] = tstz()
+    analysis_version: Mapped[int | None] = mapped_column(Integer)
+    analysis_error: Mapped[str | None] = mapped_column(Text)
+
+
+class MotionIndex(Base):
+    """Per-segment motion grid: one bit per cell per sample, so any region can be searched after the fact.
+
+    Holds no images. Deleted with its segment."""
+    __tablename__ = "motion_index"
+    __table_args__ = (Index("ix_motion_cam_time", "camera_id", "start_at"),)
+    id: Mapped[int] = pk()
+    organisation_id: Mapped[int] = org_fk()
+    camera_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False)
+    segment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("video_segments.id", ondelete="CASCADE"),
+                                            nullable=False, unique=True)
+    start_at: Mapped[datetime] = tstz(nullable=False)
+    end_at: Mapped[datetime] = tstz(nullable=False)
+    sample_offsets_ms: Mapped[list] = mapped_column(JSONB, nullable=False)  # offset of each sample from start_at
+    grid_w: Mapped[int] = mapped_column(Integer, nullable=False)
+    grid_h: Mapped[int] = mapped_column(Integer, nullable=False)
+    bits: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)  # packbits(samples x grid_h x grid_w)
+    active_fraction: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class AnalyticsSample(Base):
+    """Anonymous per-minute aggregates for a camera (zone_id null = whole frame) or one of its zones."""
+    __tablename__ = "analytics_samples"
+    __table_args__ = (Index("ix_asample_cam_time", "camera_id", "bucket_start"),
+                      Index("ix_asample_loc_time", "location_id", "bucket_start"),
+                      UniqueConstraint("camera_id", "zone_key", "bucket_start", name="uq_asample_bucket"))
+    id: Mapped[int] = pk()
+    organisation_id: Mapped[int] = org_fk()
+    location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False)
+    camera_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False)
+    zone_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("camera_zones.id", ondelete="CASCADE"))
+    zone_key: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)  # zone id, or 0 for the whole frame
+    bucket_start: Mapped[datetime] = tstz(nullable=False)  # UTC minute
+    samples: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    people_sum: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # sum of per-sample counts (avg = sum/samples)
+    people_max: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    vehicles_max: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    exits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class VideoEvent(Base):
@@ -138,13 +190,19 @@ class VideoEvent(Base):
     organisation_id: Mapped[int] = org_fk()
     camera_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False)
     zone_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("camera_zones.id", ondelete="SET NULL"))
-    event_type: Mapped[str] = mapped_column(String(40), nullable=False)  # motion|person|vehicle|line_cross|after_hours_person
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)  # person|vehicle|after_hours_person
+    segment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("video_segments.id", ondelete="SET NULL",
+                                                                           name="fk_vevent_segment"))
     start_at: Mapped[datetime] = tstz(nullable=False)
     end_at: Mapped[datetime | None] = tstz()
     confidence: Mapped[float | None] = mapped_column(Float)
     thumbnail_path: Mapped[str | None] = mapped_column(Text)
     review_status: Mapped[str] = mapped_column(String(20), nullable=False, default="unreviewed")  # unreviewed|valid|false_positive
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL",
+                                                                           name="fk_vevent_reviewed_by"))
+    reviewed_at: Mapped[datetime | None] = tstz()
+    created_at: Mapped[datetime] = created_at_col()
 
 
 class SavedClip(Base):

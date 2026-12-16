@@ -3,7 +3,7 @@
  "info": {
   "title": "StoreVision API",
   "description": "Self-hosted POS exception reporting and transaction-linked video for multi-site retail.",
-  "version": "0.3.0"
+  "version": "0.4.0"
  },
  "paths": {
   "/api/health": {
@@ -5039,6 +5039,680 @@
      }
     }
    }
+  },
+  "/api/analytics/status": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Status",
+    "operationId": "status_api_analytics_status_get",
+    "parameters": [
+     {
+      "name": "location_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Location Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/cameras/{camera_id}": {
+   "patch": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Update Camera",
+    "operationId": "update_camera_api_analytics_cameras__camera_id__patch",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Camera Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CameraAnalyticsIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/cameras/{camera_id}/zones": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "List Zones",
+    "operationId": "list_zones_api_analytics_cameras__camera_id__zones_get",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Camera Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Create Zone",
+    "operationId": "create_zone_api_analytics_cameras__camera_id__zones_post",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Camera Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ZoneIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/zones/{zone_id}": {
+   "put": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Update Zone",
+    "operationId": "update_zone_api_analytics_zones__zone_id__put",
+    "parameters": [
+     {
+      "name": "zone_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Zone Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ZoneIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Delete Zone",
+    "operationId": "delete_zone_api_analytics_zones__zone_id__delete",
+    "parameters": [
+     {
+      "name": "zone_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Zone Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/cameras/{camera_id}/snapshot": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Snapshot",
+    "description": "A still frame from the latest recording, used as the background for drawing zones.",
+    "operationId": "snapshot_api_analytics_cameras__camera_id__snapshot_get",
+    "parameters": [
+     {
+      "name": "camera_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Camera Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/motion-search": {
+   "post": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Motion Search",
+    "description": "Find when there was movement in a region of the picture, from the motion index of analysed recordings.",
+    "operationId": "motion_search_api_analytics_motion_search_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MotionSearchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/events": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "List Events",
+    "operationId": "list_events_api_analytics_events_get",
+    "parameters": [
+     {
+      "name": "location_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Location Id"
+      }
+     },
+     {
+      "name": "camera_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Camera Id"
+      }
+     },
+     {
+      "name": "event_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Event Type"
+      }
+     },
+     {
+      "name": "review_status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Review Status"
+      }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date-time"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Start"
+      }
+     },
+     {
+      "name": "end",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date-time"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "End"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "page_size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 50,
+       "title": "Page Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/events/{event_id}/thumbnail": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Event Thumbnail",
+    "operationId": "event_thumbnail_api_analytics_events__event_id__thumbnail_get",
+    "parameters": [
+     {
+      "name": "event_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Event Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/events/{event_id}/review": {
+   "post": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Review Event",
+    "operationId": "review_event_api_analytics_events__event_id__review_post",
+    "parameters": [
+     {
+      "name": "event_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Event Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EventReviewIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/summary": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Summary",
+    "description": "Anonymous counts for one local day: occupancy, queue length, estimated wait, entries/exits, detections.",
+    "operationId": "summary_api_analytics_summary_get",
+    "parameters": [
+     {
+      "name": "location_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Location Id"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "title": "Date"
+      }
+     },
+     {
+      "name": "bucket_minutes",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 60,
+       "minimum": 5,
+       "default": 15,
+       "title": "Bucket Minutes"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/analytics/run": {
+   "post": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Run Now",
+    "description": "Queue an analysis pass now (it also runs every minute).",
+    "operationId": "run_now_api_analytics_run_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -5104,6 +5778,74 @@
      "video_time"
     ],
     "title": "CalibrationIn"
+   },
+   "CameraAnalyticsIn": {
+    "properties": {
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     },
+     "acknowledge_privacy": {
+      "type": "boolean",
+      "title": "Acknowledge Privacy",
+      "default": false
+     },
+     "detect_people": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detect People"
+     },
+     "detect_vehicles": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detect Vehicles"
+     },
+     "after_hours_alerts": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "After Hours Alerts"
+     },
+     "min_confidence": {
+      "anyOf": [
+       {
+        "type": "number",
+        "maximum": 0.9,
+        "minimum": 0.25
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Min Confidence"
+     }
+    },
+    "type": "object",
+    "title": "CameraAnalyticsIn"
    },
    "CameraIn": {
     "properties": {
@@ -5575,6 +6317,20 @@
     ],
     "title": "EvalIn"
    },
+   "EventReviewIn": {
+    "properties": {
+     "review_status": {
+      "type": "string",
+      "pattern": "^(unreviewed|valid|false_positive)$",
+      "title": "Review Status"
+     }
+    },
+    "type": "object",
+    "required": [
+     "review_status"
+    ],
+    "title": "EventReviewIn"
+   },
    "EvidenceRef": {
     "properties": {
      "type": {
@@ -5902,6 +6658,55 @@
     ],
     "title": "MappingIn"
    },
+   "MotionSearchIn": {
+    "properties": {
+     "camera_id": {
+      "type": "integer",
+      "title": "Camera Id"
+     },
+     "start": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Start"
+     },
+     "end": {
+      "type": "string",
+      "format": "date-time",
+      "title": "End"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Region"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "min_cells": {
+      "type": "integer",
+      "maximum": 144.0,
+      "minimum": 1.0,
+      "title": "Min Cells",
+      "default": 1
+     },
+     "merge_gap_seconds": {
+      "type": "number",
+      "maximum": 120.0,
+      "minimum": 0.0,
+      "title": "Merge Gap Seconds",
+      "default": 5
+     }
+    },
+    "type": "object",
+    "required": [
+     "camera_id",
+     "start",
+     "end"
+    ],
+    "title": "MotionSearchIn"
+   },
    "NoteIn": {
     "properties": {
      "body": {
@@ -6001,7 +6806,6 @@
       },
       "type": "array",
       "maxItems": 20,
-      "minItems": 1,
       "title": "Regions"
      },
      "mode": {
@@ -6009,6 +6813,11 @@
       "pattern": "^(blur|box)$",
       "title": "Mode",
       "default": "blur"
+     },
+     "auto_faces": {
+      "type": "boolean",
+      "title": "Auto Faces",
+      "default": false
      },
      "reason": {
       "type": "string",
@@ -6042,10 +6851,45 @@
     },
     "type": "object",
     "required": [
-     "regions",
      "reason"
     ],
     "title": "RedactIn"
+   },
+   "Region": {
+    "properties": {
+     "x": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "X"
+     },
+     "y": {
+      "type": "number",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Y"
+     },
+     "w": {
+      "type": "number",
+      "maximum": 1.0,
+      "exclusiveMinimum": 0.0,
+      "title": "W"
+     },
+     "h": {
+      "type": "number",
+      "maximum": 1.0,
+      "exclusiveMinimum": 0.0,
+      "title": "H"
+     }
+    },
+    "type": "object",
+    "required": [
+     "x",
+     "y",
+     "w",
+     "h"
+    ],
+    "title": "Region"
    },
    "RegionIn": {
     "properties": {
@@ -6819,6 +7663,56 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "ZoneIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "zone_type": {
+      "type": "string",
+      "title": "Zone Type"
+     },
+     "polygon": {
+      "items": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "minItems": 2,
+      "title": "Polygon"
+     },
+     "in_side": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(left|right)$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "In Side"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "zone_type",
+     "polygon"
+    ],
+    "title": "ZoneIn"
    }
   }
  }

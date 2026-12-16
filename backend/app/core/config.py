@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     share_link_max_hours: int = 168
     public_base_url: str = ""
     record_segment_seconds: int = 300
+    # On-premises video analytics (Phase 4). Models are fetched by scripts/fetch-models.sh (pinned SHA-256).
+    models_dir: Path = Path("./data/models")
+    analytics_detector: str = "yolox_tiny"       # yolox_nano | yolox_tiny | yolox_s (Apache-2.0)
+    analytics_sample_fps: float = 2.0             # frames per second sampled from recordings for analysis
+    analytics_threads: int = 2                    # CPU threads for inference
+    analytics_batch_segments: int = 20            # most segments analysed per job run
     camera_offline_after_seconds: int = 90
 
     @property

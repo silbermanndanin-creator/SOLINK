@@ -10,6 +10,9 @@ All money is `BIGINT` cents. Every tenant table has `organisation_id`; most also
 | 0001_initial_schema | All tables |
 | 0002_append_only_guards | `sv_append_only_guard()` trigger on `transaction_events`, `exception_reviews`, `audit_logs` |
 | 0003_widen_job_status | `pos_import_jobs.status` → `varchar(30)` |
+| 0004_video_relay_and_clips | Relay paths, segment index, clip manifests |
+| 0005_investigations_and_evidence_sharing | Cases, evidence links, notes trigger, exports, share links |
+| 0006_video_analytics | Camera analytics opt-in columns, zone `enabled`, segment analysis state, `motion_index`, `analytics_samples`, detection review columns |
 
 ```bash
 cd backend && .venv/bin/alembic upgrade head
@@ -40,6 +43,15 @@ fields, `derived` flag, `raw_record_ids`), `payments`, `refunds`, `discounts`, `
 **Video** — `cameras`, `camera_streams` (RTSP URL Fernet-encrypted, credentials stored separately, never returned),
 `camera_health_events`, `camera_zones`, `register_camera_mappings` (`camera_offset_seconds`, `pre_seconds`, `post_seconds`,
 `is_primary`), `clock_calibrations`, `video_segments` (`retention_hold`), `video_events`, `saved_clips`.
+
+**Analytics** — `cameras` gains `analytics_enabled` (default false), `analytics_config` (JSON settings),
+`analytics_ack_by`/`analytics_ack_at` (who acknowledged the privacy conditions, when). `camera_zones` (type occupancy |
+queue | after_hours | counting_line, normalised polygon or 2-point line, `config.in_side`, `enabled`). `video_segments`
+gains `analysed_at`, `analysis_version` (-1 = claimed) and `analysis_error`. `motion_index` (one per segment: sample
+offsets, grid size, bit-packed cells, active fraction). `analytics_samples` (camera × zone × minute bucket; unique
+`(camera_id, zone_key, bucket_start)`, zone_key 0 = whole picture; counts only). `video_events` (presence episodes:
+type, zone, max count, confidence, thumbnail path) gains `segment_id`, `reviewed_by`, `reviewed_at`, `created_at`.
+Retention types `analytics` (400 days) and `analytics_events` (90 days, thumbnails deleted with them).
 
 **Exceptions** — `exception_rules` (JSON definition, version), `exception_events` (public id `EXC-XXXXXXXX`, score,
 `score_breakdown`, `data_completeness`, `dedupe_key`, status), `exception_reviews` (append-only status history with notes,
