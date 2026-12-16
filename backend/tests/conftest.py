@@ -38,6 +38,8 @@ if MEDIAMTX_BIN and _shutil.which("ffmpeg"):
         "SV_MEDIA_RELAY_PLAYBACK_URL": f"http://127.0.0.1:{RELAY['playback']}",
         "SV_MEDIA_RELAY_PASSWORD": RELAY["password"], "SV_RECORDINGS_DIR": RELAY["recordings"],
         "SV_MEDIA_PULL_SCRIPT": str(Path(__file__).resolve().parents[2] / "deploy" / "mediamtx" / "sv-pull.sh"),
+        # camera pull backoff shortened for tests (production: 30 s / 5 min / 1 h, 12 s to prove a login)
+        "SV_PULL_FAIL_DELAYS": "3 6 10", "SV_PULL_OK_SECONDS": "3",
         "SV_RECORD_SEGMENT_SECONDS": "4", "SV_CAMERA_OFFLINE_AFTER_SECONDS": "12"})
 
 import pytest  # noqa: E402

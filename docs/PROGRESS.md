@@ -8,6 +8,26 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### NVR-safe camera pull (second lockout fix) — implemented and tested
+- `deploy/mediamtx/sv-pull.sh` now treats any connection that fails to start as a possible failed login:
+  - one camera at a time logs in to an NVR host (lock file in the relay's /tmp);
+  - failures are counted per NVR host and login (checksum of username:password), shared by the cameras using it; the
+    next attempt waits 30 s, 5 min, then 1 h (401/403: 1 h at once; `SV_PULL_FAIL_DELAYS` overrides);
+  - "404 Not Found" (no such channel; login accepted) backs off that camera only, so it can't hold up a working
+    camera with the same login;
+  - an unreachable NVR (refused, timed out, no route: no login happened) retries 5 s → 30 s → 1 min → 5 min, so
+    recording resumes soon after a power cut; found when the relay test's camera outage took over a minute to recover;
+  - a changed login is tried at once; 12 s of streaming (`SV_PULL_OK_SECONDS`, above ffmpeg's 10 s open timeout) clears that login's failures; dropped
+    streams reconnect 5 s → 30 s → 1 min → 5 min;
+  - ffmpeg's output is piped through a redaction filter, so camera passwords no longer reach the relay log (ffmpeg 8.1
+    prints the input URL with credentials);
+  - stopping the script stops ffmpeg and reaps every child (no defunct processes).
+- Tested in the real relay image (ffmpeg 8.1.4) against a digest-auth simulated NVR: two cameras with a wrong password
+  made 1–2 login attempts in 42–53 s; a camera on a missing channel
+  backed off alone; a correct login connected at once while those were backing off (640×360 H.264
+  relayed); refused connections escalated 6 → 12 → 20 s with test delays; TERM while streaming or napping left no
+  processes. A `%21`-encoded `!` in the password logs in correctly.
+
 ### Camera login lockout fix and camera editing — implemented and tested
 - Found at the store: a wrong camera password was retried every 5 s, so the Hikvision NVR locked the store PC out,
   including from its own web page. Cameras are now pulled by `deploy/mediamtx/sv-pull.sh`:
@@ -19,9 +39,10 @@ merged in PRs #1–#3.
   about 9); fixing it connected at once; repeated changes left exactly one pull running; disabling left none.
 - **Edit** dialog for cameras: name, stream URLs, and a new username and/or password (empty = keep). In PATCH, username
   and password now update independently.
-- Store finding: "Invalid data found when processing input" was the channel, not the login. Channel 1 (`102`) has
-  no camera on the store NVR; the counter camera is channel 2 (`202` sub / `201` main), confirmed with mpv on the store
-  PC (640×360 H.264 20 fps on the sub stream, over TCP like the relay).
+- Store finding: the store NVR reports a **wrong password** as "Invalid data found when processing input", not 401, so
+  the first backoff (1 h only after 401/403) kept retrying and locked the store PC out of the NVR twice. The first
+  camera had been saved with the password in the wrong letter case. mpv on the store PC plays channel 2 (`202`, 640×360
+  H.264 20 fps, TCP) with the right password. `sv-pull.sh` was rewritten (see below).
 - **Remove** camera (`DELETE /api/cameras/{id}`, `cameras.manage`, audited `camera.deleted`): only for cameras with no
   recordings, saved clips or video events (409 otherwise, so evidence-bearing cameras can only be disabled). The relay
   path is removed by the reconcile. Tested in `test_recording_storage.py`.
