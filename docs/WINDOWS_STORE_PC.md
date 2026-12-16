@@ -34,9 +34,16 @@ on Windows/Docker Desktop or against the real NVR; that is what the steps below 
      Protocol / Port*, RTSP port 554).
 3. **Keep the PC on.** In Windows *Power settings*, set sleep to *Never*. StoreVision only runs while the PC is on
    and signed in, and Docker Desktop is running.
-4. **Check disk space.** StoreVision keeps its *own* copy of the video, separate from the NVR. A 1080p H.264 main
-   stream at about 4 Mbit/s uses roughly **40 GB per camera per day**. Start with the counter/register cameras and a
-   short retention period, and watch free space. The sub stream (`N02`) uses far less but is lower quality.
+4. **Plan disk space.** StoreVision keeps its *own* copy of the video, separate from the NVR. A 1080p H.264 main
+   stream at about 4 Mbit/s uses roughly **40 GB per camera per day**; the sub stream (`N02`) uses about 5–11 GB. With
+   about 315 GB free, plan on giving StoreVision **200 GB** (step 3) and:
+   - record the **sub stream** (put `…/Channels/N02` in the *Main stream* box),
+   - set cameras to **Record: trading hours only**,
+   - record only the counter/register cameras,
+   - set *Settings → Data retention → Video* to about **7 days** (the default 30 days would not fit).
+
+   Example: 3 cameras on the sub stream at ~1 Mbit/s for 14.5 h a day ≈ 20 GB/day, so 7 days ≈ 140 GB. Check
+   *Settings → Recording storage* after the first day and adjust.
 
 ## 2. Install Docker Desktop
 
@@ -71,6 +78,13 @@ Create `.env` with new random secrets. This uses Docker, so Python is not needed
 docker run --rm -v "${PWD}:/w" -w /w python:3.12-slim python scripts/make-env.py
 ```
 
+Open `.env` in Notepad (`notepad .env`) and set the recording size limit. StoreVision deletes the oldest footage once
+recordings reach it (never footage held for a case):
+
+```
+SV_RECORDING_MAX_GB=200
+```
+
 **Back up `.env`** (for example to a USB stick kept in the office). Without the `SV_CREDENTIAL_ENCRYPTION_KEY` in it,
 the stored NVR password cannot be read. Never upload `.env` to GitHub; it is ignored by git.
 
@@ -96,6 +110,10 @@ for a password of at least 12 characters:
 docker compose exec -it api python -m app.cli create-org --name "Coogee" --slug coogee --email you@example.com --admin-name "Your Name" --location-code COOGEE --location-name "Coogee" --hours 08:30-22:00
 ```
 
+**Nothing appears while you type the password.** That's deliberate; type it (or right-click to paste) and press Enter.
+It asks twice. If the command says the organisation already exists, an earlier attempt worked; reset the password
+instead (see Troubleshooting).
+
 Open **http://localhost:3000** in Edge or Chrome on the PC and sign in.
 
 ## 5. Add the cameras
@@ -106,8 +124,9 @@ For each camera, go to **Locations → Register camera**:
 |---|---|
 | Name | e.g. `Front counter` |
 | Area | Front counter / Entrance / … |
-| Main stream RTSP URL | `rtsp://192.168.1.6:554/Streaming/Channels/101` (camera 2: `201`, …) |
-| Sub stream RTSP URL | optional: `rtsp://192.168.1.6:554/Streaming/Channels/102` |
+| Main stream RTSP URL | the stream that gets **recorded**: `rtsp://192.168.1.6:554/Streaming/Channels/102` (sub stream, saves space) or `…/101` (full quality). Camera 2: `202`/`201`, … |
+| Sub stream RTSP URL | leave empty |
+| Record | *During trading hours only* (8:00am–10:30pm with the default 30-minute margin) |
 | Username | `coogee` |
 | Password | the `coogee` password, typed into the form (never into chat or the URL) |
 
@@ -141,4 +160,6 @@ Within about a minute the camera should show **online**, and **Live** should pla
 | Camera stays *offline* | Does VLC on the PC play the same URL with the same login? Is the NVR still at `192.168.1.6`? Did the `coogee` password change? Run `docker compose logs mediamtx --tail 50` |
 | Live view is black but the camera is online | The stream is probably H.265 (see step 1.2) |
 | `docker compose` says a variable is not set | `.env` is missing; run step 3 again |
+| "Oldest recordings deleted to free disk space" notification | Storage reached `SV_RECORDING_MAX_GB`; lower video retention, record fewer cameras or the sub stream |
+| Forgot the owner password, or "slug already exists" | `docker compose exec -it api python -m app.cli reset-password --email you@example.com` (on versions before 16 Dec 2026, `git pull` and `docker compose up -d --build` first) |
 | Page not loading | Is Docker Desktop running? Run `docker compose ps` |

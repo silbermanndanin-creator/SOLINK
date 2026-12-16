@@ -165,6 +165,32 @@ def test_cli_daily_hours():
     from app.cli import daily_hours
     h = daily_hours("08:30-22:00")
     assert h["mon"] == [["08:30", "22:00"]] and len(h) == 7
-    for bad in ("8:30-22:00", "08:30", "25:00-26:00", "08:30-22:60"):
+    for bad in ("8:30-22:00", "08:30", "25:00-26:00", "08:30-22:60", "08:30-24:30"):
         with _pytest.raises(SystemExit):
             daily_hours(bad)
+
+
+def test_cli_password_prompt_retries():
+    import pytest as _pytest
+    from app.cli import ask_new_password
+    answers = iter(["short", "long enough pw 1", "typo", "long enough pw 1", "long enough pw 1"])
+    assert ask_new_password(lambda _p: next(answers)) == "long enough pw 1"
+    with _pytest.raises(SystemExit):
+        ask_new_password(lambda _p: "short")
+
+
+def test_cli_reset_password(world, monkeypatch, db):
+    import sys
+    from app import cli
+    from app.core.security import verify_password
+    from app.models import User
+    from sqlalchemy import select
+    u = db.scalar(select(User).where(User.email == world.owner_email))
+    u.failed_logins = 5
+    db.commit()
+    monkeypatch.setattr(cli, "ask_new_password", lambda: "Brand-new-pass-2026")
+    monkeypatch.setattr(sys, "argv", ["cli", "reset-password", "--email", world.owner_email.upper()])
+    cli.main()
+    db.expire_all()
+    u = db.scalar(select(User).where(User.email == world.owner_email))
+    assert verify_password(u.password_hash, "Brand-new-pass-2026") and u.failed_logins == 0

@@ -101,13 +101,34 @@ Recalibrate monthly and after DST changes, NVR replacement or POS updates.
   - A window with no footage is refused (409) and logged as `missing_source`.
   - Downloads are audited and return `X-Content-SHA256`.
 
+## 6a. Recording schedule and storage limits
+
+- **Which stream is recorded:** the *main stream* field. To save space, enter the camera's sub stream there (Hikvision:
+  `…/Streaming/Channels/102`). That typically uses 4–8 times less disk, at lower resolution.
+- **Record: Always / Trading hours only.** This is set per camera, in the Register camera form or the camera table. *Trading
+  hours only* records from `SV_RECORD_TRADING_MARGIN_MINUTES` (default 30) before opening until the same time after
+  closing, using the location's trading hours. Spans past midnight are supported. Outside those hours the camera stays
+  connected, so live view works, but nothing is written, and its health shows *Online (recording paused outside
+  trading hours)*. If the location has no trading hours, the camera records always.
+- **Storage guard.** Every maintenance run (about once a minute) the oldest recordings are deleted first in two cases:
+  when footage exceeds `SV_RECORDING_MAX_GB`, or when the recordings disk has less than `SV_RECORDING_MIN_FREE_GB`
+  (default 10) free. This can happen before the video retention period ends. The guard never deletes footage on a
+  retention hold (linked to a case) or a segment still being written. Each pruning run is audit-logged
+  (`recordings.pruned_for_space`) and sends at most one notification per location per day. If only held footage is
+  left, a *Recording storage full* alert is sent. *Settings → Recording storage* shows usage, free space, the last 24
+  hours' volume and roughly how many days fit.
+- **On Docker Desktop (Windows/macOS), always set `SV_RECORDING_MAX_GB`.** There, the free-space check sees Docker's
+  virtual disk, not the real drive.
+- Rough sizes: about 4 Mbit/s for a 1080p H.264 main stream is ≈ 43 GB per camera per day; a 0.5–1 Mbit/s sub stream is
+  ≈ 5–11 GB. Set the video retention period (*Settings → Data retention*) so the footage normally fits under the cap.
+
 ## 7. Health monitoring
 
 Every maintenance run classifies each enabled camera from the relay's view:
 
 | Status | Meaning |
 |---|---|
-| Online | Stream is up and recordings are being written |
+| Online | Stream is up and recordings are being written, or recording is paused by the camera's trading-hours schedule |
 | Degraded | Stream is up but no recording was written within `SV_CAMERA_OFFLINE_AFTER_SECONDS` (default 90 s) |
 | Offline | Relay has no ready stream for the camera (unreachable, wrong URL/credentials, camera down) |
 | Unknown | The relay itself is unreachable (health is not guessed) |

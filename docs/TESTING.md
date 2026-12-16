@@ -59,6 +59,18 @@ after-hours and face-blur tests skip unless the models and the test image are in
 The smoke test logs in as the demo owner, opens all 13 pages, opens a transaction with the keyboard and an exception, and fails on any
 browser console error or API response ≥ 400.
 
+## Recording schedule and storage guard (2026-12-16)
+
+- `tests/test_recording_storage.py` (7 tests) covers:
+  - trading-hour windows with margin, overnight spans, `24:00`, the daylight-saving start date, and no hours set;
+  - the schedule's effect on the relay `record` flag and on health (paused is not degraded);
+  - the storage cap deleting the oldest footage but never held footage;
+  - the low-free-space path, and the nothing-deletable shortfall;
+  - the API fields and permissions.
+- Full backend suite with a real MediaMTX: **94 passed**.
+- Real-relay check (script, not committed): a trading-hours camera had `record=false` and wrote no files while closed.
+  After the hours were changed it was replaced with `record=true` and wrote segments; a second reconcile was a no-op.
+
 ## Lightspeed O-Series import (2026-12-16)
 
 - Backend without a relay: **75 passed**, 11 skipped (with rule Q). `e2e/lightspeed.js` and `e2e/smoke.js` passed.

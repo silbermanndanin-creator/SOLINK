@@ -13,6 +13,7 @@ All money is `BIGINT` cents. Every tenant table has `organisation_id`; most also
 | 0004_video_relay_and_clips | Relay paths, segment index, clip manifests |
 | 0005_investigations_and_evidence_sharing | Cases, evidence links, notes trigger, exports, share links |
 | 0006_video_analytics | Camera analytics opt-in columns, zone `enabled`, segment analysis state, `motion_index`, `analytics_samples`, detection review columns |
+| 0007_record_schedule | `cameras.record_schedule` (`always` \| `trading_hours`) |
 
 ```bash
 cd backend && .venv/bin/alembic upgrade head

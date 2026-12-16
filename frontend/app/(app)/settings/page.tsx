@@ -22,6 +22,7 @@ export default function Settings() {
         <Security me={me} onChange={refresh} />
         {can("users.manage") && <Users />}
         {can("settings.manage") && <Retention />}
+        {can("settings.manage") && <Storage />}
         {can("audit.view") && <Audit tz={tz} />}
         {can("demo.manage") && me.organisation.is_demo && <Demo />}
       </div>
@@ -95,6 +96,27 @@ function Retention() {
       <Input type="number" min={1} defaultValue={p.retain_days} onBlur={async (e) => { const v = Number(e.target.value); if (v !== p.retain_days && v >= 1) { await api(`/api/retention-policies/${p.id}`, { method: "PUT", json: { retain_days: v, enabled: p.enabled } }); r.reload(); } }} /></Field>)}</div>}
       <div className="mt-3 flex items-center gap-3"><Button size="sm" variant="outline" onClick={async () => { if (window.confirm("Permanently delete data older than the retention periods now?")) setOut(await api("/api/retention-policies/enforce", { method: "POST" })); }}>Enforce now</Button>
         {out && <span className="text-xs text-muted-foreground">Removed: {Object.entries(out).map(([k, v]) => `${k} ${v}`).join(", ")}</span>}</div></CardContent></Card>;
+}
+
+const gb = (b: number | null | undefined) => b == null ? "—" : `${(b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 1 : 0)} GB`;
+
+function Storage() {
+  const s = useApi<any>("/api/media/storage");
+  const d = s.data;
+  const pct = d?.max_bytes ? Math.min(100, Math.round((d.used_bytes / d.max_bytes) * 100)) : null;
+  return <Card><CardHeader><CardTitle>Recording storage</CardTitle><CardDescription>Video recorded by StoreVision on this server. When the size limit is reached or the disk runs low, the oldest footage is deleted first, even before its retention period; footage held for a case is never deleted. The limit is set by the administrator (<span className="font-mono">SV_RECORDING_MAX_GB</span>).</CardDescription></CardHeader>
+    <CardContent>{s.error ? <p className="text-xs text-destructive">Could not load storage status.</p> : !d ? <Loading /> : !d.enabled ? <p className="text-sm text-muted-foreground">The video relay is not configured on this server.</p> :
+      <div className="space-y-3">
+        <div className="grid gap-3 text-sm md:grid-cols-4">
+          <div><div className="text-xs text-muted-foreground">Recordings</div><div className="tabular font-medium">{gb(d.used_bytes)}{d.max_bytes ? ` of ${gb(d.max_bytes)}` : ""}</div></div>
+          <div><div className="text-xs text-muted-foreground">Free on recordings disk</div><div className="tabular font-medium">{gb(d.free_bytes)} <span className="text-xs text-muted-foreground">(keeps {gb(d.min_free_bytes)} free)</span></div></div>
+          <div><div className="text-xs text-muted-foreground">Recorded in the last 24 h</div><div className="tabular font-medium">{gb(d.last_24h_bytes)}</div></div>
+          <div><div className="text-xs text-muted-foreground">Roughly fits</div><div className="tabular font-medium">{d.estimated_days != null ? `${d.estimated_days} days` : "—"}</div></div>
+        </div>
+        {pct != null && <div className="h-2 w-full overflow-hidden rounded bg-muted" role="progressbar" aria-label="Recording storage used" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div className={`h-full ${pct >= 90 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${pct}%` }} /></div>}
+        {!d.max_bytes && <p className="text-xs text-warning">No size limit is set. On Docker Desktop (Windows) free space cannot be measured reliably, so set <span className="font-mono">SV_RECORDING_MAX_GB</span>.</p>}
+        <p className="text-xs text-muted-foreground">Held for cases: {gb(d.held_bytes)}. Cameras set to record during trading hours start {d.trading_margin_minutes} minutes before opening and stop {d.trading_margin_minutes} minutes after closing.</p>
+      </div>}</CardContent></Card>;
 }
 
 function Audit({ tz }: { tz: string }) {

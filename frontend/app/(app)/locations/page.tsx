@@ -55,7 +55,10 @@ export default function Locations() {
             <TBody>{cams.data.map((c) => <TR key={c.id}><TD>{c.name} {c.is_demo && <Badge variant="demo">Simulated</Badge>}</TD><TD className="text-xs">{label(c.area)}</TD>
               <TD className="text-xs">{c.source_type}</TD><TD><Badge variant={c.status === "online" ? "success" : c.status === "offline" ? "high" : "secondary"}>{label(c.status)}</Badge></TD>
               <TD className="text-xs">{dateTime(c.last_seen_at, tz, false)}</TD><TD className="text-xs">{c.streams.map((s: any) => `${s.kind} ${s.width ?? "?"}×${s.height ?? "?"}`).join(", ")}</TD>
-              <TD className="text-xs">{c.recording_enabled ? "On" : "Off"}</TD>
+              <TD className="text-xs">{!c.recording_enabled ? "Off" : can("cameras.manage") ?
+                <Select aria-label={`Recording schedule for ${c.name}`} className="h-7 w-40 text-xs" value={c.record_schedule} onChange={(e) => patchCam(c.id, { record_schedule: e.target.value })}>
+                  <option value="always">Always</option><option value="trading_hours">Trading hours only</option></Select>
+                : c.record_schedule === "trading_hours" ? "Trading hours only" : "Always"}</TD>
               <TD className="text-xs">{c.audio_enabled ? "On" : "Off"}</TD>
               {can("cameras.manage") && <TD className="space-x-1 whitespace-nowrap">
                 <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { enabled: !c.enabled })}>{c.enabled ? "Disable" : "Enable"}</Button>
@@ -110,11 +113,11 @@ function Calibrate({ reg, onClose, onSaved }: any) {
 }
 
 function AddCamera({ locationId, onClose, onSaved }: any) {
-  const [f, setF] = useState({ name: "", area: "front_counter", main: "", sub: "", username: "", password: "" });
+  const [f, setF] = useState({ name: "", area: "front_counter", main: "", sub: "", username: "", password: "", record_schedule: "always" });
   const [err, setErr] = useState<string | null>(null);
   const save = async () => {
     const streams = [f.main && { kind: "main", url: f.main }, f.sub && { kind: "sub", url: f.sub }].filter(Boolean);
-    try { await api("/api/cameras", { json: { location_id: locationId, name: f.name, area: f.area, username: f.username || null, password: f.password || null, streams } }); onSaved(); }
+    try { await api("/api/cameras", { json: { location_id: locationId, name: f.name, area: f.area, username: f.username || null, password: f.password || null, record_schedule: f.record_schedule, streams } }); onSaved(); }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   };
   return <Dialog open onOpenChange={(o) => !o && onClose()}><DialogContent title="Register camera" description="Only register cameras you are authorised to access. Do not place cameras in toilets, change rooms or other private areas.">
@@ -123,6 +126,9 @@ function AddCamera({ locationId, onClose, onSaved }: any) {
         <Field label="Area"><Select value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })}>{["front_counter", "entrance", "waiting_area", "kitchen", "storage", "restricted"].map((a) => <option key={a} value={a}>{label(a)}</option>)}</Select></Field></div>
       <Field label="Main stream RTSP URL"><Input placeholder="rtsp://192.168.1.20:554/stream1" value={f.main} onChange={(e) => setF({ ...f, main: e.target.value })} /></Field>
       <Field label="Sub stream RTSP URL (for AI / previews)"><Input value={f.sub} onChange={(e) => setF({ ...f, sub: e.target.value })} /></Field>
+      <p className="text-xs text-muted-foreground">The main stream is the one recorded. To save disk space, enter the camera&apos;s lower-resolution sub stream (e.g. Hikvision <span className="font-mono">…/Channels/102</span>) as the main stream.</p>
+      <Field label="Record"><Select value={f.record_schedule} onChange={(e) => setF({ ...f, record_schedule: e.target.value })}>
+        <option value="always">Always</option><option value="trading_hours">During trading hours only (plus a margin before opening and after closing)</option></Select></Field>
       <div className="grid grid-cols-2 gap-2"><Field label="Username"><Input autoComplete="off" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
         <Field label="Password"><Input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field></div>
       {err && <p className="text-xs text-destructive">{err}</p>}<div className="flex justify-end"><Button onClick={save} disabled={!f.name}>Register</Button></div></div></DialogContent></Dialog>;
