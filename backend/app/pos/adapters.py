@@ -4,6 +4,7 @@ No vendor API is assumed. REST and database adapters are *generic* and only run 
 queries that an administrator has configured from the vendor's official documentation.
 """
 import csv
+import fnmatch
 import hashlib
 import io
 import json
@@ -106,12 +107,13 @@ class FolderAdapter(PosAdapter):
         return [x.strip() for x in str(self.config.get("pattern") or "*.csv").split(",") if x.strip()] or ["*.csv"]
 
     def _matches(self) -> list[Path]:
-        found: dict[str, Path] = {}
-        for pat in self.patterns():
-            for f in self.folder().glob(pat):
-                if f.is_file():
-                    found[f.name] = f
-        return [found[k] for k in sorted(found)]
+        # Case-insensitive, so "sales_feed*.csv" also finds "Sales_Feed_-_Today_Hourly_….csv" (as on Windows).
+        pats = [p.lower() for p in self.patterns()]
+        folder = self.folder()
+        if not folder.is_dir():
+            return []
+        return sorted((f for f in folder.iterdir() if any(fnmatch.fnmatchcase(f.name.lower(), p) for p in pats)
+                       and f.is_file()), key=lambda f: f.name)
 
     def test_connection(self) -> ConnectionTest:
         p = self.folder()

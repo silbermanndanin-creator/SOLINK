@@ -8,6 +8,17 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Lightspeed Insights "Sales Feed - Today Hourly" — implemented and tested
+- The business set up a scheduled Insights report, "Sales Feed - Today Hourly". Its columns differ from the Back Office
+  Sales Feed (no SaleID; `Sale Number`, `Sale Closed Time`, `Closed Register Name`, `Total Inc Tax`, customer in `Name`,
+  channel in `Addon Name`), so the Lightspeed preset now detects it as a third report (`sales_insights`). Each hourly file
+  repeats the day so far; rows already imported are skipped. Folder patterns now ignore letter case.
+- Checked against the real file (327 sales, no failures, no customer names kept; the file was not committed). Tested in
+  `test_lightspeed.py::test_insights_hourly_sales_feed`. Refund rows in this look have not been seen yet (assumed
+  negative totals on the same Sale Number).
+- Use either this report or the Back Office Sales Feed for a store, not both (different transaction ids).
+- Still open: how the schedule is delivered (email needs the mailbox app password; Gmail said "not available").
+
 ### Lightspeed one-click import from the Downloads folder — implemented and tested
 - At the store, the Back Office **Sales Feed** page only downloads (no schedule or email option). Folder sources now take
   comma-separated file name patterns, so the PC's Downloads folder can be watched (`SV_IMPORT_FOLDER`, read-only) for

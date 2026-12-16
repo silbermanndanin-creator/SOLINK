@@ -215,3 +215,49 @@ def test_watched_downloads_folder_imports_only_lightspeed_files(world, db, tmp_p
         "name": "bad", "kind": "folder", "location_id": world.loc.id,
         "config": {"folder_path": str(tmp_path), "pattern": "../*.csv"}})
     assert r.status_code == 422
+
+
+# The Insights look of the Sales Feed, as a scheduled "Sales Feed - Today Hourly" sends it (synthetic rows, same layout).
+HOURLY_1 = ''',Sale Closed Time,Sale Closed Staff Name,Site Name,Name,Closed Register Name,Sale Number,Addon Name,Total Ex Tax,Total Tax,Total Inc Tax
+1,2026-12-11 12:02:45,* STAFF *,Store One,,R1,SP-81 1211010229,,$17.09,$1.71,$18.80
+2,2026-12-11 12:02:35,Admin ,Store One,Sam Sample,POS 3,8800000001 1211010235,Bite,$14.09,$1.41,$15.50
+3,2026-12-11 11:59:02,Admin ,Store One,Uber Eats,POS 2,8800000002 1211005902,Deliverect,$27.56,$2.75,$30.31
+4,2026-12-11 11:58:51,* STAFF *,Store One,,R1,Order-881 1211005832,,$136.36,$13.64,$150.00
+'''
+HOURLY_2 = HOURLY_1.replace(",Total Inc Tax\n", ",Total Inc Tax\n0,2026-12-11 13:10:00,* STAFF *,Store One,,R1,"
+                            "Order-881 1211005832,,-$136.36,-$13.64,-$150.00\n"
+                            "5,2026-12-11 13:05:00,* STAFF *,Store One,Jo Example,R1,Order-882 1211020400,,$0.00,$0.00,$0.00\n")
+
+
+def test_insights_hourly_sales_feed(world, db, tmp_path):
+    _integration(world)
+    up, job = _run(world, HOURLY_1)
+    assert up["preview"]["report"] == "sales_insights" and job["rows_inserted"] == 4, job
+    assert "Sam Sample" not in str(up["preview"])
+    txs = {t.external_id: t for t in db.scalars(select(Transaction).where(Transaction.organisation_id == world.org.id))}
+    assert set(txs) == {"SP-81 1211010229", "8800000001 1211010235", "8800000002 1211005902", "Order-881 1211005832"}
+    t = txs["SP-81 1211010229"]
+    assert (t.gross_cents, t.net_cents, t.gst_cents, t.status) == (1880, 1709, 171, "completed")
+    assert t.completed_at == datetime(2026, 12, 11, 1, 2, 45, tzinfo=timezone.utc)  # 12:02 AEDT
+    assert t.register_id == world.reg.id and t.operator_ref is None and t.order_id == "SP-81 1211010229"
+    assert txs["8800000001 1211010235"].operator_ref == "Admin"
+    # the next hour's file repeats the day so far: only the new rows are imported
+    _, again = _run(world, HOURLY_2)
+    assert again["rows_duplicate"] == 4 and again["rows_inserted"] == 2, again
+    db.expire_all()
+    big = db.scalar(select(Transaction).where(Transaction.external_id == "Order-881 1211005832"))
+    assert big.status == "refunded" and big.refund_cents == 15000
+    assert db.scalar(select(Transaction).where(Transaction.external_id == "Order-882 1211020400")).gross_cents == 0
+    raws = " ".join(str(r.payload) for r in db.scalars(select(RawPosRecord).where(
+        RawPosRecord.integration_id == world.integration_id)))
+    assert "Sam Sample" not in raws and "Jo Example" not in raws and "Uber Eats" in raws and "Deliverect" in raws
+    # a downloaded copy is found by the default Lightspeed pattern whatever the letter case
+    from app.models import PosIntegration
+    from app.services.sync import scan_folder
+    (tmp_path / "Sales_Feed_-_Today_Hourly_2026-12-11T1308.csv").write_text(HOURLY_2)
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "LS hourly", "kind": "folder", "location_id": world.loc.id,
+        "config": {"preset": "lightspeed_o_series", "folder_path": str(tmp_path),
+                   "pattern": "sales_feed*.csv, list_of_all_deleted_orders*.csv"}})
+    assert r.status_code == 201, r.text
+    assert scan_folder(db, db.get(PosIntegration, r.json()["id"])) == 1

@@ -167,8 +167,10 @@ and import just the Lightspeed reports from it, so the daily job is one click on
    2-Step Verification, then create an **app password** (Google Account → Security → App passwords). Keep it for step 3.
 2. **Schedule the reports in Lightspeed.** In Insights, open the report, choose **Schedule**, send it by
    **email** to the new address as **CSV**, with all results, for **today**, daily at 10:30 pm (after closing). Do the
-   same for **List of all deleted orders**. For sales to arrive during the day too, add an hourly schedule while open;
-   repeats are never imported twice. At Coogee the Back Office Sales Feed page has no schedule (download only); the
+   same for **List of all deleted orders**. For sales to arrive during the day too, add an hourly schedule while open
+   (the *Sales Feed - Today Hourly* look works); repeats are never imported twice. Make the last run after closing
+   (e.g. 10:30 pm) so late sales are included. Once this arrives, stop downloading the Back Office Sales Feed, or each
+   sale is counted twice. At Coogee the Back Office Sales Feed page has no schedule (download only); the
    deleted orders report looks like an Insights report and may be schedulable. Use 5a for anything that is not.
 3. **In StoreVision:** **Integrations → Add POS source**: Source format *Lightspeed Restaurant O-Series*, Type
    *email*, Mail server `imap.gmail.com`, Port `993`, Security *TLS*, username = the new Gmail address, Only mail from

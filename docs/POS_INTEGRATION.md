@@ -115,6 +115,7 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
 | Report | Columns used | Becomes |
 |---|---|---|
 | **Sales Feed** | `SaleID`, `SaleNo`, `SaleDate`, `SiteName`, `TerminalName`, `Operator`, `LinkedSaleID`, `Net Amount`, `Tax Amount`, `Tip`, `Total` | A `completed` event per sale (transaction `SaleID`, gross = `Total` incl. tip, net, GST). A row with a negative `Total` is a refund: a `refunded` event on the sale named by `LinkedSaleID` (its own `SaleID` keeps refunds apart), on the terminal that took the refund |
+| **Sales Feed, Insights look** (e.g. a scheduled "Sales Feed - Today Hourly") | `Sale Closed Time`, `Sale Closed Staff Name`, `Site Name`, `Closed Register Name`, `Sale Number`, `Addon Name`, `Total Ex Tax`, `Total Tax`, `Total Inc Tax` (the blank first column is a row number) | A `completed` event per sale on transaction `<Sale Number>` (no sale id in this look). A negative `Total Inc Tax` is a `refunded` event on the transaction with the same Sale Number (no link column; not yet seen in a real file). `Name` is the customer (removed, delivery platforms kept); `Addon Name` (Bite, Deliverect) is the ordering channel |
 | **Deleted Orders** ("list of all deleted orders") | `Sale Number`, `Order Opened Time`, `Order Opened Staff Name`, `Register - Order Opened`, `Order Deleted Time`, `Order Deleted Staff Name`, `Register - Order Deleted`, `Deleted Order Value (ex. tax / tax / inc. tax)` | Transaction `deleted:<Sale Number>` with a `created` event (opening time and register; `derived`, because it comes from the deletion record) and a `deleted` event (deletion time, register, value) |
 
 - **Times** are local site time without an offset (`YYYY-MM-DD HH:MM:SS`) and are read as Australia/Sydney; the raw text is kept.
@@ -125,7 +126,10 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
   (e.g. `Admin`) are kept as the operator reference. Staff-based rules (H, G, O) therefore stay off; rule **Q** groups
   deletions by register instead, and the register's camera shows what happened. (The *exports name individual staff*
   option exists for other Lightspeed setups and needs authorisation to use employee data.)
-- **Customer data is not stored**: `CustomerName` is replaced by `[customer removed]` unless it is a delivery platform
+- **Use one sales look per store.** The Back Office export names a transaction by `SaleID`, the Insights look by
+  `Sale Number`, so importing both for the same days counts each sale twice. Once the scheduled Insights report arrives,
+  stop downloading the Back Office Sales Feed (the deleted orders report is separate and still needed).
+- **Customer data is not stored**: `CustomerName` (or `Name` in the Insights look) is replaced by `[customer removed]` unless it is a delivery platform
   (Uber Eats, DoorDash, Menulog, Deliveroo …), and `Notes` by `[removed]`, before the raw row, the stored copy of the file
   or the preview are saved. The business's own export files are never modified.
 - **Capabilities**: completed sales, refunds and deleted orders. Not in these reports: payment methods, line items, item
@@ -140,6 +144,9 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
   list_of_all_deleted_orders*.csv`) and download both reports after closing. The Back Office Sales Feed page has no
   schedule (download only), confirmed at the store.
 - **Manual**: export both reports and upload them.
+- Folder file name patterns are matched ignoring letter case, so `sales_feed*.csv` also picks up
+  `Sales_Feed_-_Today_Hourly_….csv`.
+- Insights look checked against one real "Today Hourly" file (16 Dec 2026, 327 sales): all rows parsed, no customer names kept.
 - Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures; the four deletions on POS 3 within 20 seconds raised one rule Q exception.
   The test suite uses synthetic rows in the same layout (`tests/test_lightspeed.py`, `frontend/e2e/lightspeed.js`).
 
