@@ -59,7 +59,7 @@ merged in PRs #1–#3.
   trading-hours recording and 7-day video retention.
 - Trading-hours input is now strict (`HH:MM` 00:00–23:59 or `24:00`) in the API and `create-org --hours`.
 
-### Store PC deployment and Hikvision link (after Lightspeed) — tested on Linux, not yet on the store PC
+### Store PC deployment and Hikvision link (after Lightspeed) — live at the store
 - The Compose stack was run for the first time (Linux, Docker 29). Bugs fixed: the worker crashed because an unpinned
   kombu 5.7 needs redis-py ≥ 6.1 (`kombu==5.4.2` now pinned); worker/beat inherited the API's HTTP health check (worker
   now uses `celery inspect ping`, beat has none); form labels were not linked to their inputs (`Field` sets `htmlFor`/`id`).
@@ -70,8 +70,14 @@ merged in PRs #1–#3.
 - New: `docs/WINDOWS_STORE_PC.md` (Docker Desktop install, NVR at 192.168.1.6, existing `coogee` user, DHCP
   reservation, VLC pre-check, H.265 caveat, disk sizing); `scripts/make-env.py` (writes `.env` with fresh secrets and
   never overwrites one); `create-org --hours 08:30-22:00`; `.gitattributes` (LF line endings on Windows checkouts).
-- Not done: installation on the Windows store PC and connection to the real NVR. That needs the business to run it on
-  the PC; this cloud session cannot use Windows computers.
+- **Done at the store (16 Dec 2026):** StoreVision runs on the Windows store PC (Docker Desktop, 200 GB recording cap,
+  owner login created) and all 8 cameras of the Hikvision NVR "CHAR COOGEE" (192.168.1.6, user `coogee`, H.264) are
+  online and recording during trading hours from their sub streams (`N02`, 640×360 20 fps). Channels:
+  1 FRONT ENTRY, 2 COUNTER, 3 DINING, 4 POS, 5 REAR ENTRY, 6 Counter 1, 7 Rear Kitchen, 8 Fryer. Getting there found
+  the two NVR-lockout bugs fixed in PRs #10 and #12. The business ran every step on the PC; this cloud session cannot
+  use Windows computers.
+- Still to do at the store: video retention 7 days; first real Lightspeed import, then link POS (primary) and COUNTER
+  to the register and calibrate its clock offset; change the NVR password (it appeared in a support chat).
 
 ### Lightspeed O-Series import (after Phase 4) — implemented and tested
 - POS preset for the business's Lightspeed Restaurant O-Series **report exports** (no API): Sales Feed (sales and linked
@@ -282,8 +288,7 @@ merged in PRs #1–#3.
 ## Pending real-world information
 - POS: Lightspeed Restaurant O-Series (report exports, done; staff are never named). Still open: whether scheduled
   report emails carry CSV attachments
-- Cameras: Hikvision (RTSP `/Streaming/Channels/<n>01`); models, NVR, codecs (set H.264) and network still to confirm
-- Camera/NVR make, model, RTSP paths, codecs; network layout
+- Cameras: Hikvision NVR at 192.168.1.6, 8 channels, H.264, sub streams `N02` (confirmed and live); camera models unknown
 - Host hardware; remote-access method (VPN/tunnel); SMTP relay
 - Legal review per COMPLIANCE.md before any real deployment
 - Explicit authorisation before connecting to production POS/cameras or importing real employee data
