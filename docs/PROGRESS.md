@@ -8,6 +8,13 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Live at the store (16 Dec 2026)
+- All 8 cameras online and recording during trading hours (cap 200 GB); NVR password changed after it appeared in a log.
+- Sales Feed (Today Hourly) and List of all deleted orders scheduled in Lightspeed Insights and emailed as CSV to a
+  dedicated Gmail mailbox; the email source imports them automatically (first hourly file imported successfully).
+- Registers POS 1–3 each linked to the POS camera (primary) and COUNTER (second angle), and calibrated.
+- Still to confirm: the first scheduled deleted-orders email imports, and a refund row in the hourly look.
+
 ### Lightspeed Insights "Sales Feed - Today Hourly" — implemented and tested
 - The business set up a scheduled Insights report, "Sales Feed - Today Hourly". Its columns differ from the Back Office
   Sales Feed (no SaleID; `Sale Number`, `Sale Closed Time`, `Closed Register Name`, `Total Inc Tax`, customer in `Name`,
@@ -324,8 +331,8 @@ merged in PRs #1–#3.
 - RESEARCH.md could not read the reference product's site, ONVIF or ONNX Runtime (network policy). Those sections are assumptions.
 
 ## Pending real-world information
-- POS: Lightspeed Restaurant O-Series (report exports, done; staff are never named). Still open: whether scheduled
-  report emails carry CSV attachments
+- POS: Lightspeed Restaurant O-Series (report exports, done; staff are never named). Scheduled Insights emails with CSV
+  attachments confirmed (Sales Feed - Today Hourly)
 - Cameras: Hikvision NVR at 192.168.1.6, 8 channels, H.264, sub streams `N02` (confirmed and live); camera models unknown
 - Host hardware; remote-access method (VPN/tunnel); SMTP relay
 - Legal review per COMPLIANCE.md before any real deployment
