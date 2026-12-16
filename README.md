@@ -80,6 +80,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#local-development). Short version:
 | [SECURITY](docs/SECURITY.md) | Threat model and controls |
 | [COMPLIANCE](docs/COMPLIANCE.md) | Australian surveillance, privacy and workplace obligations (not legal advice) |
 | [DEPLOYMENT](docs/DEPLOYMENT.md) | Docker, TLS, backups, upgrades, troubleshooting |
+| [WINDOWS_STORE_PC](docs/WINDOWS_STORE_PC.md) | Installing on the store's Windows PC and linking the Hikvision NVR |
 | [TESTING](docs/TESTING.md) | Test suites and acceptance-test status |
 | [ROADMAP](docs/ROADMAP.md) / [PROGRESS](docs/PROGRESS.md) | Phases and current state |
 | [RESEARCH](docs/RESEARCH.md) | Functional research, sources and unverified assumptions |
@@ -92,5 +93,5 @@ Interactive API docs are served at `/api/docs` (OpenAPI JSON at `/api/openapi.js
 - **An exception is not a finding of wrongdoing.** Flagged values are never presented as losses. Only reviewer-recorded, substantiated amounts appear as losses.
 - Detection quality depends on what your POS exports. A POS that only exports completed sales **cannot** reveal deleted orders; StoreVision tells you which rules are unavailable rather than guessing.
 - Live view is HLS (a few seconds of latency); WebRTC and ONVIF discovery are not implemented. H.265 cameras record but may not play in every browser.
-- The Docker Compose stack, including the video relay, has not yet been run on a Docker host; the video pipeline was tested with a MediaMTX binary built from v1.22.1 and FFmpeg test streams, not real store cameras.
+- The Docker Compose stack was run on Linux against a simulated password-protected RTSP camera (Hikvision path layout), not yet on Windows/Docker Desktop or real store cameras. Store PC guide: [docs/WINDOWS_STORE_PC.md](docs/WINDOWS_STORE_PC.md).
 - Technical controls do not by themselves make a deployment lawful. Read [docs/COMPLIANCE.md](docs/COMPLIANCE.md) and get advice.

@@ -8,6 +8,20 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Store PC deployment and Hikvision link (after Lightspeed) — tested on Linux, not yet on the store PC
+- The Compose stack was run for the first time (Linux, Docker 29). Bugs fixed: the worker crashed because an unpinned
+  kombu 5.7 needs redis-py ≥ 6.1 (`kombu==5.4.2` now pinned); worker/beat inherited the API's HTTP health check (worker
+  now uses `celery inspect ping`, beat has none); form labels were not linked to their inputs (`Field` sets `htmlFor`/`id`).
+- With a simulated Hikvision NVR (`rtsp://nvr:554/Streaming/Channels/101`, user `coogee` plus a password), a camera was
+  registered through the web page, came online, played live in Chromium on `http://localhost:3000` with production
+  settings (secure cookies), and recorded segments were indexed. The password appeared in none of 25 API responses and
+  none of the container logs.
+- New: `docs/WINDOWS_STORE_PC.md` (Docker Desktop install, NVR at 192.168.1.6, existing `coogee` user, DHCP
+  reservation, VLC pre-check, H.265 caveat, disk sizing); `scripts/make-env.py` (writes `.env` with fresh secrets and
+  never overwrites one); `create-org --hours 08:30-22:00`; `.gitattributes` (LF line endings on Windows checkouts).
+- Not done: installation on the Windows store PC and connection to the real NVR. That needs the business to run it on
+  the PC; this cloud session cannot use Windows computers.
+
 ### Lightspeed O-Series import (after Phase 4) — implemented and tested
 - POS preset for the business's Lightspeed Restaurant O-Series **report exports** (no API): Sales Feed (sales and linked
   refunds) and Deleted Orders (opened + deleted), recognised by columns, via upload or watched folder. See POS_INTEGRATION.md.
