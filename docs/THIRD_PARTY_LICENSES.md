@@ -49,6 +49,12 @@ LGPL-3.0-or-later 2 (`@img/sharp-libvips-*`, `@img/sharp-wasm32`: optional prebu
 optimisation, distributed unmodified). UI components in `frontend/components/ui` are written for this project in the style of
 shadcn/ui (MIT); no shadcn source was vendored.
 
+## Test-only tools (not shipped)
+
+| Component | Licence | Notes |
+|---|---|---|
+| pymap | MIT | In-memory IMAP server for `test_email_import.py` and `e2e/email.js`; licence read from the installed package |
+
 ## Runtime services (containers, not bundled)
 
 | Component | Licence | Notes |

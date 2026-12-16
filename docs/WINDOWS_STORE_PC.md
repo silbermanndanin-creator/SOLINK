@@ -142,6 +142,22 @@ Within about a minute the camera should show **online**, and **Live** should pla
 - **Lightspeed.** Add the Lightspeed O-Series source under **Integrations** ([POS_INTEGRATION.md](POS_INTEGRATION.md)).
   Do this before mapping registers.
 
+## 5a. Lightspeed reports by email (automatic)
+
+1. **A mailbox for the reports.** Create a new Gmail account used only for this (e.g. `coogee.reports@…`). Turn on
+   2-Step Verification, then create an **app password** (Google Account → Security → App passwords). Keep it for step 3.
+2. **Schedule the reports in Lightspeed.** In Insights / Back Office, open **Sales Feed**, choose **Schedule**, send it by
+   **email** to the new address as **CSV**, with all results, for **today**, daily at 10:30 pm (after closing). Do the
+   same for **List of all deleted orders**. For sales to arrive during the day too, add an hourly schedule while open;
+   repeats are never imported twice. The exact menu names are Lightspeed's; ask their support if scheduling to email
+   as CSV is not offered on your plan.
+3. **In StoreVision:** **Integrations → Add POS source**: Source format *Lightspeed Restaurant O-Series*, Type
+   *email*, Mail server `imap.gmail.com`, Port `993`, Security *TLS*, username = the new Gmail address, Only mail from
+   `lightspeed` (or the sender address the report emails show). Create, then **Set mailbox password** and paste the app
+   password. It should say *Connected*.
+4. After the first scheduled email arrives, **Check now** (or wait 5 minutes): the import history shows
+   `email: <file>.csv` rows. StoreVision never changes or deletes anything in the mailbox.
+
 ## 6. Things to know
 
 - **Footage from before StoreVision was installed stays on the NVR only.** StoreVision records from the moment a camera

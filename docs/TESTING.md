@@ -71,6 +71,23 @@ browser console error or API response ≥ 400.
 - Real-relay check (script, not committed): a trading-hours camera had `record=false` and wrote no files while closed.
   After the hours were changed it was replaced with `record=true` and wrote segments; a second reconcile was a no-op.
 
+## Email report import (2026-12-16)
+
+`test_email_import.py` runs against a real IMAP server: [pymap](https://github.com/icgood/pymap) (MIT, test-only, not
+shipped) with a self-signed certificate that the client verifies. Put `pymap` on `PATH` or set `SV_TEST_PYMAP_BIN`
+(`python -m venv /tmp/pymap && /tmp/pymap/bin/pip install pymap`); `openssl` is also needed. Skipped otherwise.
+
+- `test_email_import.py`: **4 passed** (attachments and zipped CSVs imported once, sender filter, mailbox untouched,
+  wrong password and untrusted certificate refused with a plain reason, a failing mailbox recorded once, validation).
+- `e2e/email.js` passed: create the email source, wrong then right mailbox password, **Check now** imports both reports.
+
+```bash
+# test mailbox on :11432 with the fixture emails; the API must trust its certificate (SSL_CERT_FILE)
+pymap --host 127.0.0.1 --port 11432 --cert c.pem --key k.pem dict --demo-user reports@demo.test --demo-password app-pass-0123 &
+python3 frontend/e2e/email_fixture.py localhost 11432 reports@demo.test app-pass-0123 c.pem
+cd frontend && SV_BASE_URL=http://localhost:3000 SV_E2E_IMAP_PORT=11432 node e2e/email.js /tmp/sv-shots
+```
+
 ## Lightspeed O-Series import (2026-12-16)
 
 - Backend without a relay: **75 passed**, 11 skipped (with rule Q). `e2e/lightspeed.js` and `e2e/smoke.js` passed.

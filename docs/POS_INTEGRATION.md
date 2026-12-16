@@ -11,6 +11,7 @@ real exports or documented interfaces the owner is authorised to use.
 |---|---|---|
 | `csv` | Manual upload through the 4-step wizard | `mapping` |
 | `folder` | Scheduled scan of a read-only folder (e.g. nightly export dropped by back-office software) | `folder_path`, `pattern` (default `*.csv`), `mapping` |
+| `email` | Scheduled scan (every 5 min) of a dedicated mailbox over IMAP for CSV report attachments (also inside `.zip`), e.g. back-office scheduled report emails | `imap_host`, `imap_port` (993), `imap_security` (`ssl`/`starttls`), `imap_username`, `mailbox` (`INBOX`), `from_filter`, `lookback_days` (3), `mapping`; password encrypted |
 | `webhook` | POS or middleware POSTs signed JSON to StoreVision | `mapping`; secret generated in the UI and shown once |
 | `rest` | StoreVision polls a JSON HTTP API (generic pagination) | `base_url`, `path`, `records_path`, `since_param`, `cursor_param`, `next_cursor_path`, `max_pages`, `auth_header`, `auth_prefix`; secret encrypted |
 | `database` | Read-only SQL query against a replica/reporting DB | `query` (single `SELECT`, run in a `READ ONLY` transaction), connection URL encrypted |
@@ -132,10 +133,32 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
   unavailable. Rule **P (Deleted order, ≥ $10.00 by default)** covers deleted orders without a payment method; rule **Q (Repeated
   deletions on a register, 3 within 60 minutes)** catches bursts; E and J cover refunds; K covers trading hours
   (Coogee: 08:30–22:00 daily, set on the location).
-- **Daily routine**: export both reports for the previous day and upload them, or schedule the reports and save the
-  attachments into the watched folder. Re-importing overlapping days never duplicates records.
+- **Automatic (recommended)**: schedule both reports in Lightspeed Insights to be emailed as CSV to a mailbox used only
+  for them, and add the source with type **email** (see *Email inbox sources* below). Re-importing overlapping days never
+  duplicates records, so the schedules can overlap (e.g. "today", every hour while trading, plus once after closing).
+- **Manual**: export both reports and upload them, or save them into the watched folder (type `folder`).
 - Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures; the four deletions on POS 3 within 20 seconds raised one rule Q exception.
   The test suite uses synthetic rows in the same layout (`tests/test_lightspeed.py`, `frontend/e2e/lightspeed.js`).
+
+## Email inbox sources
+
+For back offices that can only email scheduled reports (Lightspeed Insights schedules offer email, webhook, S3, SFTP and
+Google Sheets). Email needs nothing opened on the store's network: StoreVision connects **out** to the mail server.
+Webhook or SFTP delivery would need StoreVision reachable from the internet, so they are not used.
+
+- Use a mailbox **only for these reports** (e.g. a new Gmail account). Gmail needs 2-Step Verification and an **app
+  password**; personal Outlook.com accounts no longer allow password logins over IMAP, so use Gmail or another provider
+  that does.
+- Create the source with type **email**, then **Set mailbox password** (stored encrypted, never returned; it is tested
+  straight away). **Test connection** and **Check now** are on the source's card; the worker checks every 5 minutes.
+- The mailbox is opened **read-only** (`EXAMINE`, `BODY.PEEK`): messages are never marked read, moved or deleted. Messages
+  from the last `lookback_days` (default 3) are read, at most 200 per check; set **Only mail from** (e.g.
+  `lightspeedhq.com`) so other mail is ignored. CSV attachments and CSVs inside `.zip` attachments are imported; each
+  attachment is imported once (SHA-256), and with the Lightspeed preset customer names are removed before anything is
+  stored.
+- TLS certificates are verified. A failing mailbox (wrong password, server not found, certificate) is recorded once as a
+  failed *mailbox check* in the import history, not every 5 minutes.
+- Tested against a real IMAP server (pymap) in `tests/test_email_import.py` and `frontend/e2e/email.js`.
 
 ## Simulator
 

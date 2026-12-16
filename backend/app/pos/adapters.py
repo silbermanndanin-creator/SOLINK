@@ -117,6 +117,135 @@ class FolderAdapter(PosAdapter):
         raise NotImplementedError("folder imports run per file via CsvFileAdapter")
 
 
+class EmailInboxAdapter(PosAdapter):
+    """Scheduled import of CSV report attachments from a dedicated mailbox, read over IMAP (TLS, read-only).
+
+    Built for POS back offices that can only email scheduled reports (e.g. Lightspeed Insights). StoreVision only
+    connects out to the mail server; the mailbox is opened read-only (EXAMINE, BODY.PEEK), so messages are never
+    marked read, moved or deleted. config: {"imap_host", "imap_port": 993, "imap_security": "ssl"|"starttls",
+    "imap_username", "mailbox": "INBOX", "from_filter": "lightspeedhq.com" (optional), "lookback_days": 3};
+    the mailbox password (an app password) is stored encrypted in secret_enc.
+    """
+    kind = "email"
+    MAX_MESSAGES = 200
+
+    def _connect(self):
+        import imaplib
+        import ssl
+        host = self.config.get("imap_host", "")
+        if not host or not self.config.get("imap_username"):
+            raise ValueError("mail server and username must be configured")
+        port = int(self.config.get("imap_port") or 993)
+        ctx = ssl.create_default_context()  # certificates are verified
+        if self.config.get("imap_security", "ssl") == "starttls":
+            m = imaplib.IMAP4(host, port, timeout=30)
+            m.starttls(ssl_context=ctx)
+        else:
+            m = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=30)
+        try:
+            m.login(self.config["imap_username"], decrypt_secret(self.integration.secret_enc) or "")
+        except imaplib.IMAP4.error as exc:
+            m.shutdown()
+            raise PermissionError("the mail server rejected the username or password") from exc
+        typ, data = m.select(self._mailbox(), readonly=True)
+        if typ != "OK":
+            m.logout()
+            raise ValueError(f"mailbox {self.config.get('mailbox', 'INBOX')!r} not found")
+        return m, int((data or [b"0"])[0] or 0)
+
+    def _mailbox(self) -> str:
+        name = self.config.get("mailbox") or "INBOX"
+        return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def test_connection(self) -> ConnectionTest:
+        if not self.integration.secret_enc:
+            return ConnectionTest(False, "set the mailbox password first")
+        try:
+            m, count = self._connect()
+            m.logout()
+            return ConnectionTest(True, f"connected; {count} message(s) in {self.config.get('mailbox') or 'INBOX'}")
+        except Exception as exc:  # noqa: BLE001
+            return ConnectionTest(False, _mail_error(exc))
+
+    def attachments(self) -> Iterator[tuple[str, bytes]]:
+        """CSV attachments (also inside .zip attachments) of recent messages, oldest first."""
+        import email
+        import email.policy
+        from datetime import timedelta
+
+        from app.core.timeutil import utcnow
+        since = (utcnow() - timedelta(days=int(self.config.get("lookback_days") or 3))).strftime("%d-%b-%Y")
+        m, _ = self._connect()
+        try:
+            criteria = ["SINCE", since]
+            sender = (self.config.get("from_filter") or "").strip()
+            if sender:
+                criteria += ["FROM", '"' + sender.replace('"', "") + '"']
+            typ, data = m.uid("SEARCH", None, *criteria)
+            uids = (data[0] or b"").split()[-self.MAX_MESSAGES:] if typ == "OK" else []
+            for uid in uids:
+                typ, sz = m.uid("FETCH", uid, "(RFC822.SIZE)")
+                size = _imap_size(sz)
+                if size is None or size > MAX_CSV_BYTES * 2:
+                    log.warning("skipping mail uid %s: size %s", uid.decode(), size)
+                    continue
+                typ, msg_data = m.uid("FETCH", uid, "(BODY.PEEK[])")
+                raw = next((p[1] for p in msg_data or [] if isinstance(p, tuple)), None)
+                if typ != "OK" or raw is None:
+                    continue
+                msg = email.message_from_bytes(raw, policy=email.policy.default)
+                for part in msg.iter_attachments():
+                    yield from _csv_payloads(part.get_filename() or "", part.get_payload(decode=True) or b"")
+        finally:
+            try:
+                m.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def fetch_rows(self, *, since=None):
+        raise NotImplementedError("mailbox imports run per attachment via CsvFileAdapter")
+
+
+def _imap_size(data) -> int | None:
+    import re
+    for item in data or []:
+        raw = item[0] if isinstance(item, tuple) else item
+        mm = re.search(rb"RFC822\.SIZE (\d+)", raw or b"")
+        if mm:
+            return int(mm.group(1))
+    return None
+
+
+def _csv_payloads(name: str, payload: bytes) -> Iterator[tuple[str, bytes]]:
+    import zipfile
+    low = name.lower()
+    if low.endswith(".csv") and len(payload) <= MAX_CSV_BYTES:
+        yield Path(name).name, payload
+    elif low.endswith(".zip"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(payload)) as z:
+                for info in z.infolist():
+                    if info.filename.lower().endswith(".csv") and not info.is_dir() and info.file_size <= MAX_CSV_BYTES:
+                        yield Path(info.filename).name, z.read(info)
+        except zipfile.BadZipFile:
+            log.warning("skipping unreadable zip attachment %s", name)
+
+
+def _mail_error(exc: Exception) -> str:
+    """A short reason for the UI; never includes credentials."""
+    import socket
+    import ssl
+    if isinstance(exc, ssl.SSLCertVerificationError):  # also a ValueError: check first
+        return "the mail server's certificate could not be verified"
+    if isinstance(exc, PermissionError | ValueError):
+        return str(exc)
+    if isinstance(exc, socket.gaierror):
+        return "mail server not found (check the server name)"
+    if isinstance(exc, TimeoutError | ConnectionError | OSError):
+        return f"could not connect to the mail server ({type(exc).__name__})"
+    return f"mail error ({type(exc).__name__})"
+
+
 class WebhookAdapter(PosAdapter):
     """Push-based: records arrive at /api/webhooks/pos/{id} signed with HMAC-SHA256."""
     kind = "webhook"
@@ -225,7 +354,7 @@ class ReadOnlyDatabaseAdapter(PosAdapter):
                 yield SourceRow(i, {k: (None if v is None else str(v)) for k, v in row.items()})
 
 
-ADAPTERS = {"csv": CsvFileAdapter, "folder": FolderAdapter, "webhook": WebhookAdapter, "rest": RestApiAdapter,
+ADAPTERS = {"csv": CsvFileAdapter, "folder": FolderAdapter, "email": EmailInboxAdapter, "webhook": WebhookAdapter, "rest": RestApiAdapter,
             "database": ReadOnlyDatabaseAdapter}
 
 

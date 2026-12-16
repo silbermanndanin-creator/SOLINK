@@ -8,6 +8,20 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Lightspeed reports by email (automatic import) — implemented and tested
+- New POS source type **email**: StoreVision checks a dedicated mailbox over IMAP (TLS, certificates verified) every
+  5 minutes and imports CSV attachments (also inside `.zip`) through the same pipeline as folder drops. Read-only
+  (`EXAMINE`/`BODY.PEEK`), sender filter, 3-day lookback, 200 messages per check, each attachment imported once,
+  Lightspeed customer names removed before storage, password encrypted via the secret endpoint, mailbox failures
+  recorded once as a failed *mailbox check*. UI: email fields in *Add POS source*, *Set mailbox password* (tests at
+  once), *Test connection*, *Check now*.
+- Why email: Lightspeed Insights schedules offer email, webhook, S3, SFTP and Google Sheets; email is the only one that
+  needs nothing on the store network reachable from the internet. Not verified yet: that the business's Lightspeed plan
+  can schedule the Sales Feed and Deleted Orders reports by email as CSV (Lightspeed's help site is not reachable from
+  the development environment).
+- Tests: `test_email_import.py` (4, real pymap IMAP server over STARTTLS with a verified self-signed certificate),
+  `e2e/email.js` passed; full backend suite passed.
+
 ### NVR-safe camera pull (second lockout fix) — implemented and tested
 - `deploy/mediamtx/sv-pull.sh` now treats any connection that fails to start as a possible failed login:
   - one camera at a time logs in to an NVR host (lock file in the relay's /tmp);
