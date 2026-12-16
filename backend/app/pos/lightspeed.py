@@ -1,0 +1,178 @@
+"""Lightspeed Restaurant O-Series (formerly Kounta) report exports -> canonical events.
+
+Built from real exports supplied by the business (Dec 2026), not from an API. Two reports are understood:
+
+* **Sales Feed** (Insights / Back Office, CSV): one row per completed sale or refund.
+  Columns: SaleID, SaleNo, SaleDate, SiteName, TerminalName, CustomerName, Operator, Notes, LinkedSaleID,
+  Net Amount, Tax Amount, Tip, Total. Amounts are dollars; times are local site time without an offset.
+  A refund is its own row with negative amounts and LinkedSaleID pointing at the original sale (and vice versa).
+* **Deleted Orders** ("list of all deleted orders", CSV): one row per deleted order.
+  Columns: Sale Number, Table Number, Order Opened Time, Order Opened Staff Name, Register - Order Opened,
+  Order Deleted Time, Order Deleted Staff Name, Register - Order Deleted, Deleted Order Value (ex. tax),
+  Deleted Order Value (tax), Deleted Order Value (inc. tax). No site column: the integration's location is used.
+
+Neither report has payment methods, line items, discounts, line voids or manager authorisation, so rules that need them
+stay unavailable. Customer names and free-text notes are personal information that loss prevention does not need: they
+are removed before the raw row is stored (delivery platforms such as "Uber Eats" are kept as the order channel).
+"""
+from dataclasses import dataclass
+
+from app.core.money import MoneyParseError, parse_money_to_cents
+from app.core.timeutil import LocalTimeError, parse_timestamp
+from app.pos.canonical import CanonicalEvent
+from app.pos.mapping import RowError
+
+PRESET = "lightspeed_o_series"
+LABEL = "Lightspeed Restaurant O-Series (report exports)"
+SALES_FEED, DELETED_ORDERS = "sales_feed", "deleted_orders"
+SALES_COLUMNS = {"SaleID", "SaleNo", "SaleDate", "TerminalName", "Operator", "LinkedSaleID", "Net Amount", "Tax Amount", "Total"}
+DELETED_COLUMNS = {"Sale Number", "Order Opened Time", "Order Deleted Time", "Register - Order Deleted",
+                   "Deleted Order Value (inc. tax)"}
+CAPABILITIES = ["completed_transactions", "refund_events", "deletion_events"]
+DELIVERY_CHANNELS = ("uber eats", "doordash", "menulog", "deliveroo", "hungrypanda", "easi")
+# Placeholders Lightspeed (or the person exporting) uses instead of a staff name; they identify nobody.
+DEFAULT_OPERATOR_PLACEHOLDERS = ("* STAFF *",)
+WARNING = ("Lightspeed O-Series report exports contain completed sales, refunds and deleted orders only. Payment "
+           "methods, line items, item voids, discounts and manager authorisations are not in these reports, so rules "
+           "that need them are unavailable. Customer names and notes are removed on import.")
+
+
+def detect(headers: list[str]) -> str | None:
+    hs = {h.strip() for h in headers}
+    if SALES_COLUMNS <= hs:
+        return SALES_FEED
+    if DELETED_COLUMNS <= hs:
+        return DELETED_ORDERS
+    return None
+
+
+def minimise(row: dict) -> dict:
+    """Drop customer personal information before the row is stored. Delivery platforms are kept as a channel."""
+    out = dict(row)
+    if "CustomerName" in out:
+        name = (out["CustomerName"] or "").strip()
+        out["CustomerName"] = name if name.lower() in DELIVERY_CHANNELS else ("[customer removed]" if name else "")
+    if "Notes" in out:
+        out["Notes"] = "[removed]" if (out["Notes"] or "").strip() else ""
+    return out
+
+
+@dataclass
+class LightspeedConfig:
+    timezone: str = "Australia/Sydney"
+    ambiguous: str = "earlier"
+    operator_placeholders: tuple[str, ...] = DEFAULT_OPERATOR_PLACEHOLDERS
+    site_codes: dict | None = None  # SiteName -> StoreVision location code; else the integration's location
+
+    @classmethod
+    def from_integration(cls, config: dict) -> "LightspeedConfig":
+        c = (config or {}).get("lightspeed") or {}
+        return cls(timezone=c.get("timezone") or "Australia/Sydney", ambiguous=c.get("ambiguous") or "earlier",
+                   operator_placeholders=tuple(c.get("operator_placeholders") or DEFAULT_OPERATOR_PLACEHOLDERS),
+                   site_codes=c.get("site_codes") or None)
+
+
+class LightspeedParser:
+    def __init__(self, cfg: LightspeedConfig):
+        self.cfg = cfg
+        self.placeholders = {p.strip().lower() for p in cfg.operator_placeholders}
+        self.ambiguous_seen = False
+
+    # ---- field helpers
+    @staticmethod
+    def _s(row: dict, col: str) -> str | None:
+        v = (row.get(col) or "").strip()
+        return v or None
+
+    def _money(self, row: dict, col: str) -> int | None:
+        try:
+            return parse_money_to_cents(self._s(row, col))
+        except MoneyParseError as exc:
+            raise RowError(f"{col}: {exc}") from exc
+
+    def _time(self, row: dict, col: str):
+        raw = self._s(row, col)
+        if not raw:
+            raise RowError(f"{col} is empty")
+        try:
+            pt = parse_timestamp(raw, self.cfg.timezone, "%Y-%m-%d %H:%M:%S", ambiguous=self.cfg.ambiguous)
+        except LocalTimeError as exc:
+            raise RowError(f"{col}: {exc}") from exc
+        self.ambiguous_seen |= pt.ambiguous
+        return raw, pt
+
+    def _operator(self, row: dict, col: str) -> str | None:
+        v = self._s(row, col)
+        return None if v is None or v.lower() in self.placeholders else v
+
+    def _site(self, row: dict) -> str | None:
+        site = self._s(row, "SiteName")
+        if site and self.cfg.site_codes:
+            if site not in self.cfg.site_codes:
+                raise RowError(f"site {site!r} is not mapped to a location (Lightspeed settings of this integration)")
+            return self.cfg.site_codes[site]
+        return None  # the integration's own location
+
+    # ---- reports
+    def parse(self, kind: str, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
+        return self._sale(row, line, raw_id) if kind == SALES_FEED else self._deleted(row, line, raw_id)
+
+    def _sale(self, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
+        sale_id = self._s(row, "SaleID")
+        if not sale_id:
+            raise RowError("SaleID is empty")
+        raw_t, pt = self._time(row, "SaleDate")
+        total, net, tax = self._money(row, "Total"), self._money(row, "Net Amount"), self._money(row, "Tax Amount")
+        if total is None:
+            raise RowError("Total is empty")
+        linked = self._s(row, "LinkedSaleID")
+        base = dict(event_time=pt.utc, event_time_raw=raw_t, time_ambiguous=pt.ambiguous, order_id=self._s(row, "SaleNo"),
+                    location_code=self._site(row), register_code=self._s(row, "TerminalName"),
+                    operator_ref=self._operator(row, "Operator"), raw_record_ids=[raw_id] if raw_id else [],
+                    source_line=line)
+        if total < 0:
+            # A refund row. It belongs to the sale it is linked to (the refund's own SaleID tells refunds apart).
+            amount = -total
+            return [CanonicalEvent(event_type="refunded", external_transaction_id=linked or sale_id, amount_cents=amount,
+                                   refund_cents=amount, gross_cents=None, net_cents=-net if net is not None else None,
+                                   gst_cents=-tax if tax is not None else None, discriminator=f"refund:{sale_id}", **base)]
+        return [CanonicalEvent(event_type="completed", external_transaction_id=sale_id, completed_at=pt.utc,
+                               gross_cents=total, net_cents=net, gst_cents=tax, amount_cents=total, **base)]
+
+    def _deleted(self, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
+        number = self._s(row, "Sale Number")
+        if not number:
+            raise RowError("Sale Number is empty")
+        raw_o, opened = self._time(row, "Order Opened Time")
+        raw_d, deleted = self._time(row, "Order Deleted Time")
+        gross = self._money(row, "Deleted Order Value (inc. tax)")
+        common = dict(external_transaction_id=f"deleted:{number}", order_id=number,
+                      raw_record_ids=[raw_id] if raw_id else [], source_line=line, created_at=opened.utc)
+        return [
+            # The report states when and where the order was opened; recorded as a derived event from this row.
+            CanonicalEvent(event_type="created", event_time=opened.utc, event_time_raw=raw_o, time_ambiguous=opened.ambiguous,
+                           register_code=self._s(row, "Register - Order Opened"),
+                           operator_ref=self._operator(row, "Order Opened Staff Name"), derived=True, **common),
+            CanonicalEvent(event_type="deleted", event_time=deleted.utc, event_time_raw=raw_d, time_ambiguous=deleted.ambiguous,
+                           register_code=self._s(row, "Register - Order Deleted"),
+                           operator_ref=self._operator(row, "Order Deleted Staff Name"), gross_cents=gross,
+                           net_cents=self._money(row, "Deleted Order Value (ex. tax)"),
+                           gst_cents=self._money(row, "Deleted Order Value (tax)"), amount_cents=gross, **common),
+        ]
+
+
+def minimise_csv_bytes(content: bytes) -> bytes:
+    """Copy of a Lightspeed export with customer names and notes removed (for the stored import copy)."""
+    import csv
+    import io
+
+    from app.pos.adapters import read_csv_bytes
+    headers, rows = read_csv_bytes(content)
+    if detect(headers) is None:
+        return content
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=headers, lineterminator="\n")
+    w.writeheader()
+    for r in rows:
+        w.writerow(minimise(r.data))
+    return buf.getvalue().encode("utf-8")

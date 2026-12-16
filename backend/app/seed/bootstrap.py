@@ -23,6 +23,11 @@ def ensure_reference_data(db: Session) -> None:
             db.add(role)
         role.permissions = [perms[c] for c in sorted(codes)]
     db.flush()
+    # Upgrades: organisations created by an earlier version get built-in rules and retention types added since.
+    for org_id in db.scalars(select(Organisation.id)):
+        ensure_builtin_rules(db, org_id)
+        ensure_default_policies(db, org_id)
+    db.flush()
 
 
 def create_organisation(db: Session, *, name: str, slug: str, admin_email: str, admin_password: str, admin_name: str,

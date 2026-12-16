@@ -1,0 +1,176 @@
+"""Lightspeed Restaurant O-Series report exports (Sales Feed + Deleted Orders).
+
+The rows below are synthetic. Only the column layout and value formats were copied from real exports (Dec 2026).
+"""
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.models import ExceptionEvent, PosImportJob, RawPosRecord, Transaction, TransactionEvent
+
+SALES = '''"SaleID","SaleNo","SaleDate","SiteName","TerminalName","CustomerName","Operator","Notes","LinkedSaleID","Net Amount","Tax Amount","Tip","Total"
+9000000001,"Order-1 1209221746","2026-12-10 09:18:02","Store One","R1","","* STAFF *","","",166.56,16.64,0,183.2
+9000000002,"Order-2 1209231134","2026-12-10 10:11:49","Store One","POS 2","Uber Eats","Admin","UBER: Order number: 1A2B3. Customer: Pat Q. Pat Q.","",15.24,1.52,0,16.76
+9000000003,"900000003 1210084235","2026-12-10 19:42:35","Store One","POS 2","Alex Example","Admin","Alex Example. Red Status","",93.24,9.31,0,102.55
+9000000004,"Order-37 1210082118","2026-12-10 19:22:01","Store One","R1","","* STAFF *","","9000000005",295.45,29.55,0,325
+9000000005,"RP-37 1210082118","2026-12-10 19:24:48","Store One","R1","","* STAFF *","","9000000004",-295.45,-29.55,0,-325
+9000000006,"Order-90 1210045207","2026-12-10 15:52:15","Store One","POS 2","","* STAFF *","","9000000007",17.72,1.78,0,19.5
+9000000007,"Order-90 1210045207","2026-12-10 15:52:38","Store One","R1","","* STAFF *","","9000000006",-17.72,-1.78,0,-19.5
+9000000008,"Order-50 1210050000","2026-12-10 16:00:00","Store One","R1","","* STAFF *","","",9.59,0.81,1.00,11.40
+'''
+DELETED = '''Sale Number,Table Number,Order Opened Time,Order Opened Staff Name,Register - Order Opened,Order Deleted Time,Order Deleted Staff Name,Register - Order Deleted,Deleted Order Value (ex. tax),Deleted Order Value (tax),Deleted Order Value (inc. tax)
+Order-99 1210061718,,2026-12-10 17:17:18,* STAFF *,POS 3,2026-12-10 17:23:26,* STAFF *,R1,$16.27,$1.63,$17.90
+SP-44 1209065936,,2026-12-09 17:59:36,* STAFF *,R1,2026-12-10 17:23:11,* STAFF *,POS 3,$20.82,$2.08,$22.90
+Order-120 1209065847,,2026-12-09 17:58:47,* STAFF *,POS 2,2026-12-10 17:23:06,* STAFF *,POS 3,$8.09,$0.81,$8.90
+'''
+
+
+def _integration(world, **extra):
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "Lightspeed", "kind": "csv", "location_id": world.loc.id, "export_mode": "event_stream",
+        "capabilities": ["line_items", "void_events"], "config": {"preset": "lightspeed_o_series", **extra}})
+    assert r.status_code == 201, r.text
+    world.integration_id = r.json()["id"]
+    return r.json()
+
+
+def _upload(world, content: str, name="report.csv"):
+    r = world.client.post(f"/api/integrations/{world.integration_id}/uploads", headers=world.h,
+                          files={"file": (name, content.encode(), "text/csv")})
+    return r
+
+
+def _run(world, content: str):
+    r = _upload(world, content)
+    assert r.status_code == 201, r.text
+    up = r.json()
+    v = world.client.post(f"/api/imports/{up['job']['id']}/validate", headers=world.h, json={})
+    assert v.status_code == 200 and v.json()["ok"], v.text
+    r = world.client.post(f"/api/imports/{up['job']['id']}/run", headers=world.h, json={})
+    assert r.status_code == 200, r.text
+    return up, r.json()
+
+
+def test_preset_integration_claims_only_what_the_reports_contain(world, client):
+    i = _integration(world)
+    assert i["export_mode"] == "final_only"
+    assert sorted(i["capabilities"]) == ["completed_transactions", "deletion_events", "refund_events"]
+    assert "Customer names and notes are removed" in i["warning"]
+    r = client.post("/api/integrations", headers=world.h, json={
+        "name": "no store", "kind": "csv", "config": {"preset": "lightspeed_o_series"}})
+    assert r.status_code == 422 and "store" in r.text  # Deleted Orders has no site column
+    r = client.post("/api/integrations", headers=world.h, json={
+        "name": "bad", "kind": "rest", "location_id": world.loc.id, "config": {"preset": "lightspeed_o_series"}})
+    assert r.status_code == 422
+    rules = {r["code"]: r for r in client.get("/api/rules", headers=world.h).json()["items"]}
+    assert rules["P_DELETED_ORDER"]["available"] and rules["E_LARGE_REFUND"]["available"]
+    assert not rules["C_VOIDED_ITEM"]["available"] and not rules["L_MISSING_MANAGER_AUTH"]["available"]
+
+
+def test_sales_feed_sales_refunds_and_time(world, db):
+    _integration(world)
+    up, job = _run(world, SALES)
+    assert up["preview"]["report"] == "sales_feed"
+    assert job["status"] == "completed" and job["rows_inserted"] == 8, job
+    txs = {t.external_id: t for t in db.scalars(select(Transaction).where(Transaction.organisation_id == world.org.id))}
+    assert set(txs) == {f"900000000{n}" for n in (1, 2, 3, 4, 6, 8)}  # refund rows belong to their sales
+    t1 = txs["9000000001"]
+    assert (t1.gross_cents, t1.net_cents, t1.gst_cents, t1.status) == (18320, 16656, 1664, "completed")
+    assert t1.completed_at == datetime(2026, 12, 9, 22, 18, 2, tzinfo=timezone.utc)  # 09:18 AEDT
+    assert t1.register_id == world.reg.id and t1.location_id == world.loc.id
+    assert t1.operator_ref is None  # "* STAFF *" identifies nobody
+    assert txs["9000000002"].operator_ref == "Admin" and txs["9000000002"].order_id == "Order-2 1209231134"
+    big = txs["9000000004"]
+    assert big.status == "refunded" and big.refund_cents == 32500
+    ref = db.scalar(select(TransactionEvent).where(TransactionEvent.transaction_id == big.id,
+                                                   TransactionEvent.event_type == "refunded"))
+    assert ref.amount_cents == 32500 and ref.source_event_time_raw == "2026-12-10 19:24:48"
+    # a refund taken on another terminal stays on that terminal's event
+    r90 = db.scalar(select(TransactionEvent).where(TransactionEvent.transaction_id == txs["9000000006"].id,
+                                                   TransactionEvent.event_type == "refunded"))
+    assert r90.register_id == world.reg.id and txs["9000000006"].register_id != world.reg.id
+    assert txs["9000000008"].gross_cents == 1140  # total includes the tip
+    x = db.scalar(select(ExceptionEvent).where(ExceptionEvent.organisation_id == world.org.id,
+                                               ExceptionEvent.rule_code == "E_LARGE_REFUND"))
+    assert x is not None and x.amount_cents == 32500
+    # idempotent re-import
+    _, again = _run(world, SALES)
+    assert again["rows_duplicate"] == 8 and again["events_created"] == 0
+
+
+def test_deleted_orders_become_opened_and_deleted(world, db):
+    _integration(world)
+    up, job = _run(world, DELETED)
+    assert up["preview"]["report"] == "deleted_orders" and job["status"] == "completed", job
+    tx = db.scalar(select(Transaction).where(Transaction.external_id == "deleted:Order-99 1210061718"))
+    assert tx.status == "deleted" and tx.gross_cents == 1790 and tx.location_id == world.loc.id
+    evs = {e.event_type: e for e in db.scalars(select(TransactionEvent).where(TransactionEvent.transaction_id == tx.id))}
+    assert set(evs) == {"created", "deleted"}
+    assert evs["created"].details.get("derived") and not evs["deleted"].details.get("derived")
+    assert evs["created"].source_event_time == datetime(2026, 12, 10, 6, 17, 18, tzinfo=timezone.utc)
+    assert evs["deleted"].register_id == world.reg.id and evs["created"].register_id != world.reg.id
+    xs = {x.transaction_id: x for x in db.scalars(select(ExceptionEvent).where(
+        ExceptionEvent.organisation_id == world.org.id, ExceptionEvent.rule_code == "P_DELETED_ORDER"))}
+    small = db.scalar(select(Transaction).where(Transaction.external_id == "deleted:Order-120 1209065847"))
+    assert tx.id in xs and small.id not in xs and len(xs) == 2  # $17.90 and $22.90; $8.90 is under $10
+    assert "not a finding of wrongdoing" in xs[tx.id].explanation
+
+
+def test_customer_details_are_not_stored(world, db):
+    _integration(world)
+    up, _ = _run(world, SALES)
+    assert "Alex Example" not in str(up["preview"]["sample"])
+    payloads = [r.payload for r in db.scalars(select(RawPosRecord).where(RawPosRecord.integration_id == world.integration_id))]
+    flat = str(payloads)
+    assert "Alex Example" not in flat and "Pat Q" not in flat and "Red Status" not in flat
+    assert {p["CustomerName"] for p in payloads} == {"", "Uber Eats", "[customer removed]"}
+    for j in db.scalars(select(PosImportJob).where(PosImportJob.integration_id == world.integration_id)):
+        stored = Path(j.source_path).read_text()
+        assert "Alex Example" not in stored and "Uber Eats" in stored
+
+
+def test_wrong_file_and_bad_rows(world, db):
+    _integration(world)
+    r = _upload(world, "a,b\n1,2\n")
+    assert r.status_code == 422 and "Lightspeed" in r.text
+    bad = DELETED.splitlines()[0] + "\nOrder-1 1,,not a time,* STAFF *,R1,2026-12-10 17:23:26,* STAFF *,R1,$1.00,$0.10,$1.10\n"
+    _, job = _run_unvalidated(world, bad)
+    assert job["status"] == "completed_with_errors" and "Order Opened Time" in job["errors"][0]["error"]
+
+
+def _run_unvalidated(world, content):
+    up = _upload(world, content).json()
+    r = world.client.post(f"/api/imports/{up['job']['id']}/run", headers=world.h, json={})
+    return up, r.json()
+
+
+def test_folder_import_keeps_no_customer_names(world, db, tmp_path):
+    from app.models import PosIntegration
+    from app.services.sync import scan_folder
+    (tmp_path / "sales_feed.csv").write_text(SALES)
+    (tmp_path / "list_of_all_deleted_orders.csv").write_text(DELETED)
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "LS folder", "kind": "folder", "location_id": world.loc.id,
+        "config": {"preset": "lightspeed_o_series", "folder_path": str(tmp_path)}})
+    assert r.status_code == 201, r.text
+    integ = db.get(PosIntegration, r.json()["id"])
+    assert scan_folder(db, integ) == 2
+    jobs = list(db.scalars(select(PosImportJob).where(PosImportJob.integration_id == integ.id)))
+    assert all(j.status == "completed" for j in jobs), [(j.status, j.errors) for j in jobs]
+    assert all("Alex Example" not in Path(j.source_path).read_text() for j in jobs)
+    assert "Alex Example" in (tmp_path / "sales_feed.csv").read_text()  # the source folder is never modified
+    assert scan_folder(db, integ) == 0
+
+
+def test_upgrade_adds_new_builtin_rules_to_existing_organisations(world, db):
+    from app.models import ExceptionRule
+    from app.seed.bootstrap import ensure_reference_data
+    rule = db.scalar(select(ExceptionRule).where(ExceptionRule.organisation_id == world.org.id,
+                                                 ExceptionRule.code == "P_DELETED_ORDER"))
+    db.delete(rule)  # as if the organisation was created before the rule existed
+    db.commit()
+    ensure_reference_data(db)
+    db.commit()
+    assert db.scalar(select(ExceptionRule.id).where(ExceptionRule.organisation_id == world.org.id,
+                                                    ExceptionRule.code == "P_DELETED_ORDER")) is not None
