@@ -191,3 +191,22 @@ def test_storage_estimate_uses_the_smaller_of_cap_and_disk(db, world, tmp_path, 
     monkeypatch.setattr(s, "recording_max_gb", 0.5)
     d = world.client.get("/api/media/storage", headers=world.h).json()
     assert d["estimated_days"] == round(0.5 * media.GB / last, 1)
+
+
+def test_camera_edit_changes_password_only_and_uses_backoff_script(db, world):
+    from app.core.security import decrypt_secret
+    c = world.client
+    r = c.post("/api/cameras", headers=world.h, json={
+        "location_id": world.loc.id, "name": "Hik ch1", "username": "coogee", "password": "first-pass",
+        "streams": [{"kind": "main", "url": "rtsp://192.168.1.6:554/Streaming/Channels/102"}]})
+    cid = r.json()["id"]
+    r = c.patch(f"/api/cameras/{cid}", headers=world.h, json={"password": "second-pass"})
+    assert r.status_code == 200 and "second-pass" not in r.text
+    db.expire_all()
+    cam = db.get(Camera, cid)
+    assert decrypt_secret(cam.username_enc) == "coogee" and decrypt_secret(cam.password_enc) == "second-pass"
+    run = media.desired_conf(db, cam)["runOnInit"]
+    assert run.startswith("sh ") and "sv-pull.sh" in run
+    assert run.endswith("rtsp://coogee:second-pass@192.168.1.6:554/Streaming/Channels/102")
+    audit = db.scalar(select(AuditLog).where(AuditLog.entity_id == str(cid), AuditLog.action == "camera.updated"))
+    assert "second-pass" not in str(audit.details)

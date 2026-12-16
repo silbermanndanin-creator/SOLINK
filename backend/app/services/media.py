@@ -196,10 +196,10 @@ def desired_conf(db: Session, cam: Camera) -> dict | None:
     if cam.audio_enabled:
         conf.update(source=url, rtspTransport="tcp")
     else:
-        # Default: re-publish the video track only, so audio is never relayed, viewed or recorded.
-        conf.update(source="publisher", runOnInitRestart=True, runOnInit=(
-            f"ffmpeg -nostdin -loglevel error -rtsp_transport tcp -timeout 10000000 -i {shlex.quote(url)} "
-            f"-map 0:v:0 -c copy -f rtsp -rtsp_transport tcp " + _REPUBLISH))
+        # Default: re-publish the video track only, so audio is never relayed, viewed or recorded. The pull script
+        # (deploy/mediamtx/sv-pull.sh) retries with backoff so a wrong password cannot lock out the camera or NVR.
+        conf.update(source="publisher", runOnInitRestart=True,
+                    runOnInit=f"sh {shlex.quote(s.media_pull_script)} {shlex.quote(url)}")
     return conf
 
 

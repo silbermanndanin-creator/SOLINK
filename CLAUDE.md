@@ -55,6 +55,8 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - New built-in rules/retention types reach existing orgs only through `ensure_reference_data` (`init-reference`).
 - Lightspeed exports contain customer names: `lightspeed.minimise` must run before anything is stored. Never commit the
   business's real exports; tests use synthetic rows in the same layout.
+- MediaMTX substitutes `$VARS` inside `runOnInit` strings (unknown ones become empty), so shell logic lives in
+  `deploy/mediamtx/sv-pull.sh` (camera pull with login-lockout-safe backoff), not inline. Tests set `SV_MEDIA_PULL_SCRIPT`.
 - Docker: start `dockerd` in the dev container if needed. Its proxy blocks deb.debian.org, so `apt-get` in image builds
   fails there (not on real hosts); test images must work around that in a scratch copy, never in the committed Dockerfiles.
   Tests run Celery eagerly, so worker/broker problems (e.g. the kombu/redis-py pin) only show when the stack runs.

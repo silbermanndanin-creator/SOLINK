@@ -158,6 +158,7 @@ Within about a minute the camera should show **online**, and **Live** should pla
 | Symptom | Check |
 |---|---|
 | Camera stays *offline* | Does VLC on the PC play the same URL with the same login? Is the NVR still at `192.168.1.6`? Did the `coogee` password change? Run `docker compose logs mediamtx --tail 50` |
+| Can't log in to the NVR's website from the PC after adding a camera | The NVR locked the PC out after failed logins (usually ~30 min). Run `docker compose stop mediamtx`, wait, check the `coogee` password in the NVR app, fix it with **Edit** on the camera, then `docker compose start mediamtx`. Current versions wait an hour after a rejected login, so this should not happen again |
 | Live view is black but the camera is online | The stream is probably H.265 (see step 1.2) |
 | `docker compose` says a variable is not set | `.env` is missing; run step 3 again |
 | "Oldest recordings deleted to free disk space" notification | Storage reached `SV_RECORDING_MAX_GB`; lower video retention, record fewer cameras or the sub stream |

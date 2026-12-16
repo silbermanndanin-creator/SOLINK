@@ -334,9 +334,12 @@ def patch_camera(cid: int, body: CameraPatch, scope: Scope = Depends(require("ca
                                  "this location is lawful (audio_legal_acknowledgement).")
     for k, v in changes.items():
         setattr(c, k, v)
+    # Username and password change independently (an empty field in the edit form means "keep")
     if body.username is not None:
-        c.username_enc = encrypt_secret(body.username)
-        c.password_enc = encrypt_secret(body.password)
+        c.username_enc = encrypt_secret(body.username or None)
+        changes["credentials"] = "updated"
+    if body.password is not None:
+        c.password_enc = encrypt_secret(body.password or None)
         changes["credentials"] = "updated"
     if body.streams is not None:
         for old in db.scalars(select(CameraStream).where(CameraStream.camera_id == c.id)):
