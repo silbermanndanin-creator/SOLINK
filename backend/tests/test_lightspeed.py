@@ -174,3 +174,16 @@ def test_upgrade_adds_new_builtin_rules_to_existing_organisations(world, db):
     db.commit()
     assert db.scalar(select(ExceptionRule.id).where(ExceptionRule.organisation_id == world.org.id,
                                                     ExceptionRule.code == "P_DELETED_ORDER")) is not None
+
+
+def test_repeated_deletions_on_one_register(world, db):
+    """Staff are not identified in these exports, so bursts of deletions are grouped by register."""
+    _integration(world)
+    burst = DELETED + "\n".join(
+        f"Order-{n} 12100623{n},,2026-12-10 1{n}:00:00,* STAFF *,R1,2026-12-10 17:2{n}:00,* STAFF *,POS 3,$5.00,$0.50,$5.50"
+        for n in (4, 5)) + "\n"
+    _run(world, burst)  # POS 3: deletions at 17:23:06, 17:23:11, 17:24:00, 17:25:00; R1: one
+    xs = list(db.scalars(select(ExceptionEvent).where(ExceptionEvent.organisation_id == world.org.id,
+                                                      ExceptionEvent.rule_code == "Q_REPEATED_DELETIONS_REGISTER")))
+    assert len(xs) == 1 and xs[0].register_id != world.reg.id
+    assert xs[0].operator_ref is None and "not a finding of wrongdoing" in xs[0].explanation

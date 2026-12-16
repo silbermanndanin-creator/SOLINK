@@ -79,4 +79,11 @@ BUILTIN_RULES: list[dict] = [
      "definition": {"event_types": ["deleted"],
                     "conditions": g("and", c("abs_amount_cents", "gte", 1000), c("payment_method", "is_null")),
                     "requires": ["deletion_events"]}},
+    {"code": "Q_REPEATED_DELETIONS_REGISTER", "name": "Repeated deletions on a register", "severity": "medium",
+     "description": "Several orders were deleted or voided on one register in a short period (default 3 within 60 minutes). "
+                    "Groups by register, so it also works when the POS does not identify staff; the register's camera "
+                    "shows what happened.",
+     "definition": {"event_types": ["deleted", "voided"],
+                    "aggregate": {"group_by": "register_id", "window_minutes": 60, "min_count": 3},
+                    "requires": ["deletion_events"]}},
 ]
