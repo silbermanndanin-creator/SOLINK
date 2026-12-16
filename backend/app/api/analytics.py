@@ -188,7 +188,7 @@ def create_zone(camera_id: int, body: ZoneIn, scope: Scope = Depends(require("an
 def update_zone(zone_id: int, body: ZoneIn, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
     z, cam = _zone(db, scope, zone_id)
     body.check()
-    keep = body.zone_type == "table" and z.zone_type == "table" and body.polygon == z.polygon
+    keep = body.zone_type in ("table", "bin") and z.zone_type == body.zone_type and body.polygon == z.polygon
     old = dict(z.config or {})
     z.name, z.zone_type, z.polygon, z.enabled = body.name.strip(), body.zone_type, body.polygon, body.enabled
     z.config = {"in_side": body.in_side or "right"} if body.zone_type == "counting_line" else {}
@@ -243,8 +243,8 @@ def mark_table_clean(zone_id: int, scope: Scope = Depends(require("analytics.man
     import cv2
     scope.require("video.view")
     z, cam = _zone(db, scope, zone_id)
-    if z.zone_type != "table":
-        raise HTTPException(422, "only table zones have a clean picture")
+    if z.zone_type not in ("table", "bin"):
+        raise HTTPException(422, "only table and bin zones have a clean picture")
     seg = db.scalar(select(VideoSegment).where(VideoSegment.camera_id == cam.id, VideoSegment.complete.is_(True))
                     .order_by(VideoSegment.end_at.desc()).limit(1))
     if seg is None or not Path(seg.file_path).is_file():
@@ -259,7 +259,8 @@ def mark_table_clean(zone_id: int, scope: Scope = Depends(require("analytics.man
     people = [d for d in detector.detect(frame, vision.camera_settings(cam)["min_confidence"], vehicles=False)
               if d.kind == "person"]
     if vision.person_at_table(people, z.polygon):
-        raise HTTPException(409, "someone is at this table in the latest recording; try again when it is empty")
+        raise HTTPException(409, f"someone is at this {'table' if z.zone_type == 'table' else 'bin'} in the latest "
+                                 "recording; try again when nobody is there")
     grey, _ = vision.table_crop(frame, z.polygon)
     path = vision.table_reference_path(cam, z.id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,7 +332,8 @@ def motion_search(body: MotionSearchIn, scope: Scope = Depends(require("analytic
 
 EVENT_LABEL = {"person": "Possible person", "vehicle": "Possible vehicle",
                "after_hours_person": "Possible person outside trading hours",
-               "table_dirty": "Table not cleared (experimental)"}
+               "table_dirty": "Table not cleared (experimental)",
+               "bin_overflow": "Bin area not tidy (experimental)", "bin_service": "Likely bin bag change (experimental)"}
 
 
 def event_out(ev: VideoEvent, cam: Camera, zone_names: dict[int, str], names: dict[int, str]) -> dict:
@@ -495,18 +497,39 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
                        "avg_minutes_to_clear": round(sum(cleared) / len(cleared), 1) if cleared else None,
                        "longest_minutes": round(max(cleared), 1) if cleared else None,
                        "not_clear_since": iso(still.start_at) if still else None})
+    bins = []
+    for z in sorted((z for z in zones.values() if z.zone_type == "bin"), key=lambda z: z.id):
+        evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "bin_overflow",
+                                                       VideoEvent.start_at >= start, VideoEvent.start_at < end)
+                              .order_by(VideoEvent.start_at)))
+        tidied = [(e.end_at - e.start_at).total_seconds() / 60 for e in evs if (e.details or {}).get("outcome") == "tidied"]
+        still = next((e for e in reversed(evs) if (e.details or {}).get("outcome") == "open"), None)
+        changes = db.scalar(select(func.count()).select_from(VideoEvent).where(
+            VideoEvent.zone_id == z.id, VideoEvent.event_type == "bin_service", VideoEvent.start_at >= start,
+            VideoEvent.start_at < end))
+        last = db.scalar(select(func.max(VideoEvent.start_at)).where(VideoEvent.zone_id == z.id,
+                                                                     VideoEvent.event_type == "bin_service",
+                                                                     VideoEvent.start_at < end))
+        bins.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
+                     "marked_clean_at": (z.config or {}).get("reference_at"), "times_overflowing": len(evs),
+                     "avg_minutes_to_tidy": round(sum(tidied) / len(tidied), 1) if tidied else None,
+                     "longest_minutes": round(max(tidied), 1) if tidied else None,
+                     "not_tidy_since": iso(still.start_at) if still else None,
+                     "bag_changes": changes, "last_bag_change": iso(last)})
     audit(db, action="analytics.summary_viewed", org_id=scope.org_id, user_id=scope.user.id, entity_type="location",
           entity_id=loc.id, ip=scope.ip, details={"date": date_.isoformat()})
     db.commit()
     return {"location": {"id": loc.id, "name": loc.name, "timezone": loc.timezone}, "date": date_.isoformat(),
-            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts, "tables": tables,
+            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts, "tables": tables, "bins": bins,
             "notes": ["Counts are anonymous estimates from an automatic detector and can be wrong.",
                       "Estimated wait uses Little's law: average queue length divided by completed transactions per "
                       "minute (at registers mapped to the camera, else the whole store). It is a rough guide only. "
                       "Online and delivery orders are counted as served too, so the estimate reads low.",
                       "Table timing is experimental: it compares each table with a picture of it clean, while nobody is at "
                       "it. Moved chairs, lighting changes or a different tablecloth can look like a table not cleared; "
-                      "mark the table clean again when that happens."]}
+                      "mark the table clean again when that happens.",
+                      "Bin checks are experimental: a lidded bin's fill level can't be seen, only rubbish on or around it "
+                      "or the lid pushed open. A bag change is counted when someone stays at the bin for 30 seconds or more."]}
 
 
 @router.post("/run")

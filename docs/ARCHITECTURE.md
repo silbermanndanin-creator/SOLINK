@@ -143,6 +143,8 @@ complete VideoSegment with start_at >= ack time ──▶ _claim() (SELECT … F
   ──▶ table zones (experimental): while no person box overlaps the table, its crop (128 px wide, grey, brightness-evened)
         is compared with a "clean" reference crop; not clean ≥ 20 s → episode, clean ≥ 10 s → cleared, people ≥ 2 min →
         reoccupied; open episodes continue into the next segment (VideoEvent table_dirty, details.outcome)
+  ──▶ bin zones (experimental): same comparison; not tidy ≥ 3 min → bin_overflow; a person over ≥ 25% of the bin
+        for ≥ 30 s → bin_service (likely bag change)
 ```
 
 - `/api/analytics/summary` turns samples into per-camera and per-zone series. The queue wait estimate uses Little's law:

@@ -41,7 +41,7 @@ DETECT_HEARTBEAT_S = 30     # run the detector at least this often even without 
 TRACK_TTL_S = 3.0
 PERSON = 0
 VEHICLES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
-ZONE_TYPES = ("occupancy", "queue", "after_hours", "counting_line", "table")
+ZONE_TYPES = ("occupancy", "queue", "after_hours", "counting_line", "table", "bin")
 # Dirty-table timing (experimental). A table zone is compared with a reference picture of it clean, only while nobody is
 # at it. Nothing about people is stored: a person only makes the table "busy" (not judged) for that moment.
 TABLE_W = 128                  # reference/compare width in pixels (height follows the table's shape)
@@ -51,6 +51,14 @@ TABLE_MIN_DIRTY_S = 20         # not clean this long, with nobody at the table, 
 TABLE_MIN_CLEAN_S = 10         # back to clean this long before the episode ends as "cleared"
 TABLE_REOCCUPIED_S = 120       # people at a not-cleaned table this long: the episode ends as "reoccupied"
 TABLE_CONTINUE_S = 300         # an open episode continues into the next recording if that starts within this gap
+# Bin (experimental): the zone is the bin's lid and the floor just around it, compared with a picture of it tidy.
+# A lidded bin's fill level can't be seen; rubbish on or around it, or the lid pushed open, can.
+BIN_CHANGED_FRACTION = 0.05    # share of the bin area that must differ from the tidy picture
+BIN_MIN_S = 180                # not tidy this long, with nobody at the bin, before it counts as overflowing
+BIN_MIN_TIDY_S = 15            # tidy again this long before the episode ends as "tidied"
+BIN_SERVICE_S = 30             # someone at the bin at least this long counts as a likely bag change
+BIN_SERVICE_OVERLAP = 0.25     # ...when their box covers at least this share of the bin area (passers-by cover less)
+BIN_SERVICE_GAP_S = 5          # missed detections shorter than this don't split a visit
 
 # Pinned models. Fetched by scripts/fetch-models.sh; verified by SHA-256 before use.
 MODELS: dict[str, dict] = {
@@ -482,28 +490,34 @@ class TableWatcher:
 
     Inputs per sample: whether someone is at the table, and (when nobody is) whether it differs from the clean picture."""
 
-    def __init__(self, open_episode: bool = False):
+    def __init__(self, open_episode: bool = False, *, threshold: float | None = None, min_dirty_s: float | None = None,
+                 min_clean_s: float | None = None, reoccupied_s: float | None = -1.0):
+        self.threshold = TABLE_DIRTY_FRACTION if threshold is None else threshold
+        self.min_dirty_s = TABLE_MIN_DIRTY_S if min_dirty_s is None else min_dirty_s
+        self.min_clean_s = TABLE_MIN_CLEAN_S if min_clean_s is None else min_clean_s
+        self.reoccupied_s = TABLE_REOCCUPIED_S if reoccupied_s == -1.0 else reoccupied_s  # None: never
         self.episodes: list[TableEpisode] = []
         self.cur: TableEpisode | None = TableEpisode(0.0, 0.0, "open", continues=True) if open_episode else None
         self.dirty_since: float | None = None
         self.clean_since: float | None = None
         self.busy_since: float | None = None
+        self.cleared_label = "cleared"
 
     def update(self, t: float, busy: bool, changed: float | None) -> None:
-        dirty = changed is not None and changed >= TABLE_DIRTY_FRACTION
+        dirty = changed is not None and changed >= self.threshold
         if busy:
             self.busy_since = t if self.busy_since is None else self.busy_since
             self.clean_since = None
             if self.cur is None:
                 self.dirty_since = None  # a table in use is not "left dirty"
-            elif t - self.busy_since >= TABLE_REOCCUPIED_S:
+            elif self.reoccupied_s is not None and t - self.busy_since >= self.reoccupied_s:
                 self._close(self.busy_since, "reoccupied")
             return
         self.busy_since = None
         if self.cur is None:
             if dirty:
                 self.dirty_since = t if self.dirty_since is None else self.dirty_since
-                if t - self.dirty_since >= TABLE_MIN_DIRTY_S:
+                if t - self.dirty_since >= self.min_dirty_s:
                     self.cur = TableEpisode(self.dirty_since, t, "open", max_changed=changed or 0.0)
             else:
                 self.dirty_since = None
@@ -514,8 +528,8 @@ class TableWatcher:
             self.cur.max_changed = max(self.cur.max_changed, changed or 0.0)
         else:
             self.clean_since = t if self.clean_since is None else self.clean_since
-            if t - self.clean_since >= TABLE_MIN_CLEAN_S:
-                self._close(self.clean_since, "cleared")
+            if t - self.clean_since >= self.min_clean_s:
+                self._close(self.clean_since, self.cleared_label)
 
     def _close(self, at: float, outcome: str) -> None:
         self.cur.end, self.cur.outcome = max(self.cur.start, at), outcome
@@ -528,6 +542,57 @@ class TableWatcher:
             self.episodes.append(self.cur)
             self.cur = None
         return self.episodes
+
+
+def overlap_share(people: list["Det"], poly: list[list[float]]) -> float:
+    """The largest share of the zone's bounding box covered by one person's box."""
+    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+    tx1, ty1, tx2, ty2 = min(xs), min(ys), max(xs), max(ys)
+    area = max(1e-6, (tx2 - tx1) * (ty2 - ty1))
+    best = 0.0
+    for d in people:
+        ix = max(0.0, min(tx2, d.box[2]) - max(tx1, d.box[0]))
+        iy = max(0.0, min(ty2, d.box[3]) - max(ty1, d.box[1]))
+        best = max(best, ix * iy / area)
+    return best
+
+
+@dataclass
+class BinVisit:
+    start: float
+    end: float
+
+
+class BinWatcher:
+    """Overflow episodes (not tidy for a while with nobody there, until tidied) and likely bag changes (someone at the
+    bin for at least BIN_SERVICE_S). Visits are anonymous time spans; nothing about the person is kept."""
+
+    def __init__(self, open_episode: bool = False):
+        self.tidy = TableWatcher(open_episode, threshold=BIN_CHANGED_FRACTION, min_dirty_s=BIN_MIN_S,
+                                 min_clean_s=BIN_MIN_TIDY_S, reoccupied_s=None)
+        self.tidy.cleared_label = "tidied"
+        self.visits: list[BinVisit] = []
+        self.v_start: float | None = None
+        self.v_last: float | None = None
+
+    def update(self, t: float, near: bool, at: bool, changed: float | None) -> None:
+        self.tidy.update(t, near, changed)
+        if at:
+            if self.v_start is None or t - self.v_last > BIN_SERVICE_GAP_S:
+                self._end_visit()
+                self.v_start = t
+            self.v_last = t
+        elif self.v_start is not None and t - self.v_last > BIN_SERVICE_GAP_S:
+            self._end_visit()
+
+    def _end_visit(self) -> None:
+        if self.v_start is not None and self.v_last - self.v_start >= BIN_SERVICE_S:
+            self.visits.append(BinVisit(self.v_start, self.v_last))
+        self.v_start = self.v_last = None
+
+    def finish(self, t: float) -> tuple[list[TableEpisode], list[BinVisit]]:
+        self._end_visit()
+        return self.tidy.finish(t), self.visits
 
 
 # ---------------------------------------------------------------- trading hours
@@ -596,6 +661,9 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
     tables = {z["id"]: z for z in zones if z["type"] == "table" and len(z["polygon"]) >= 3
               and z.get("reference") is not None and detector is not None and settings["detect_people"]}
     watchers = {zid: TableWatcher(zid in (open_tables or set())) for zid in tables}
+    bins = {z["id"]: z for z in zones if z["type"] == "bin" and len(z["polygon"]) >= 3
+            and z.get("reference") is not None and detector is not None and settings["detect_people"]}
+    bin_watchers = {zid: BinWatcher(zid in (open_tables or set())) for zid in bins}
     last_people: list[Det] = []
     counter = LineCounter(lines)
     motion = MotionGrid()
@@ -642,6 +710,12 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
             busy = person_at_table(people if ran else last_people, z["polygon"])
             changed = None if busy else table_changed_fraction(*_table_pair(frame, z))
             watchers[zid].update(t, busy, changed)
+        for zid, z in bins.items():
+            seen = people if ran else last_people
+            near = person_at_table(seen, z["polygon"])
+            at = overlap_share(seen, z["polygon"]) >= BIN_SERVICE_OVERLAP
+            changed = None if near else table_changed_fraction(*_table_pair(frame, z))
+            bin_watchers[zid].update(t, near, at, changed)
         if people:
             last_people_t = t
         pconf = max((d.conf for d in people), default=0.0)
@@ -678,7 +752,8 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
     last_t = offsets[-1] / 1000 if offsets else 0.0
     return {"offsets_ms": offsets, "grid": grid, "buckets": acc.buckets, "episodes": acc.episodes,
             "frames": len(offsets), "detector": detector.name if detector else None,
-            "tables": {zid: w.finish(last_t) for zid, w in watchers.items()}}
+            "tables": {zid: w.finish(last_t) for zid, w in watchers.items()},
+            "bins": {zid: w.finish(last_t) for zid, w in bin_watchers.items()}}
 
 
 def _table_pair(frame: np.ndarray, z: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -772,7 +847,7 @@ def _store(db: Session, seg: VideoSegment, cam: Camera, res: dict) -> dict:
         for e in eps:
             start = seg.start_at + timedelta(seconds=e.start)
             end = seg.start_at + timedelta(seconds=e.end + step)
-            prev = _open_table_event(db, cam.id, zid, seg.start_at) if e.continues else None
+            prev = _open_table_event(db, cam.id, zid, seg.start_at, "table_dirty") if e.continues else None
             if prev is not None:  # the table was still not clean at the end of the previous recording
                 prev.end_at = max(prev.end_at, end)
                 prev.details = {**prev.details, "outcome": e.outcome,
@@ -783,16 +858,38 @@ def _store(db: Session, seg: VideoSegment, cam: Camera, res: dict) -> dict:
                               details={"outcome": e.outcome, "max_changed": round(e.max_changed, 3), "experimental": True,
                                        "analysis_version": ANALYSIS_VERSION}))
             events += 1
+    for zid, (eps, visits) in (res.get("bins") or {}).items():
+        for e in eps:
+            start = seg.start_at + timedelta(seconds=e.start)
+            end = seg.start_at + timedelta(seconds=e.end + step)
+            prev = _open_table_event(db, cam.id, zid, seg.start_at, "bin_overflow") if e.continues else None
+            if prev is not None:
+                prev.end_at = max(prev.end_at, end)
+                prev.details = {**prev.details, "outcome": e.outcome}
+                continue
+            db.add(VideoEvent(organisation_id=seg.organisation_id, camera_id=cam.id, zone_id=zid, segment_id=seg.id,
+                              event_type="bin_overflow", start_at=start, end_at=end,
+                              details={"outcome": e.outcome, "max_changed": round(e.max_changed, 3), "experimental": True,
+                                       "analysis_version": ANALYSIS_VERSION}))
+            events += 1
+        for v in visits:
+            db.add(VideoEvent(organisation_id=seg.organisation_id, camera_id=cam.id, zone_id=zid, segment_id=seg.id,
+                              event_type="bin_service", start_at=seg.start_at + timedelta(seconds=v.start),
+                              end_at=seg.start_at + timedelta(seconds=v.end + step),
+                              details={"duration_s": round(v.end - v.start + step), "experimental": True,
+                                       "analysis_version": ANALYSIS_VERSION}))
+            events += 1
     db.flush()
     for ev in alerts:
         _alert_after_hours(db, cam, ev)
     return {"frames": res["frames"], "events": events, "alerts": len(alerts)}
 
 
-def _open_table_event(db: Session, camera_id: int, zone_id: int, seg_start: datetime) -> VideoEvent | None:
-    """A table episode still open at the end of the recording just before this one."""
+def _open_table_event(db: Session, camera_id: int, zone_id: int, seg_start: datetime,
+                      event_type: str = "table_dirty") -> VideoEvent | None:
+    """A table (or bin) episode still open at the end of the recording just before this one."""
     ev = db.scalar(select(VideoEvent).where(
-        VideoEvent.camera_id == camera_id, VideoEvent.zone_id == zone_id, VideoEvent.event_type == "table_dirty",
+        VideoEvent.camera_id == camera_id, VideoEvent.zone_id == zone_id, VideoEvent.event_type == event_type,
         VideoEvent.end_at >= seg_start - timedelta(seconds=TABLE_CONTINUE_S), VideoEvent.start_at <= seg_start)
         .order_by(VideoEvent.end_at.desc()).limit(1))
     return ev if ev is not None and (ev.details or {}).get("outcome") == "open" else None
@@ -823,9 +920,10 @@ def analyse_segment(db: Session, seg: VideoSegment) -> dict:
                                                                         CameraZone.enabled.is_(True)))]
     open_tables = set()
     for z in zones:
-        if z["type"] == "table":
+        if z["type"] in ("table", "bin"):
             z["reference"] = load_table_reference(z["config"].get("reference"))
-            if z["reference"] is not None and _open_table_event(db, cam.id, z["id"], seg.start_at) is not None:
+            kind = "table_dirty" if z["type"] == "table" else "bin_overflow"
+            if z["reference"] is not None and _open_table_event(db, cam.id, z["id"], seg.start_at, kind) is not None:
                 open_tables.add(z["id"])
     detector = None
     if settings["detect_people"] or settings["detect_vehicles"]:

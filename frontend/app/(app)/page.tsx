@@ -22,6 +22,8 @@ export default function Overview() {
   const [to, setTo] = useState("");
   const { data, error, loading, reload } = useApi(`/api/dashboard/overview${qs({ location_id: locationId, date_from: from, date_to: to })}`);
   const k = data?.kpis;
+  const pay = data?.pos_data?.payment_methods ?? true;
+  const disc = data?.pos_data?.discounts ?? true;
   const period = data ? (data.period.date_from === data.period.date_to ? dateOnly(data.period.date_to)
     : `${dateOnly(data.period.date_from)} – ${dateOnly(data.period.date_to)}`) : "";
 
@@ -39,15 +41,16 @@ export default function Overview() {
           {data.contains_demo_data && <p className="text-xs text-warning">Figures below are calculated from synthetic demonstration records.</p>}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
             <Stat title="Sales (incl. GST)" value={aud(k.sales_cents)} sub={`Avg ${aud(k.average_transaction_cents)}`} />
-            <Stat title="Transactions" value={k.transaction_count.toLocaleString("en-AU")} sub={`${k.cash_transaction_count} cash`} />
-            <Stat title="Cash sales" value={aud(k.cash_sales_cents)} sub={k.sales_cents ? `${Math.round((100 * k.cash_sales_cents) / k.sales_cents)}% of sales` : undefined} />
-            <Stat title="Card sales" value={aud(k.card_sales_cents)} />
+            <Stat title="Transactions" value={k.transaction_count.toLocaleString("en-AU")} sub={pay ? `${k.cash_transaction_count} cash` : undefined} />
+            {pay ? <Stat title="Cash sales" value={aud(k.cash_sales_cents)} sub={k.sales_cents ? `${Math.round((100 * k.cash_sales_cents) / k.sales_cents)}% of sales` : undefined} />
+              : <Stat title="Cash sales" value="—" sub="Not in your POS reports (no payment method)" />}
+            {pay ? <Stat title="Card sales" value={aud(k.card_sales_cents)} /> : <Stat title="Card sales" value="—" sub="Not in your POS reports" />}
             <Stat title="Deleted / voided" value={`${k.deleted_count} / ${k.voided_count}`} sub={aud(k.deleted_voided_value_cents)} tone={k.deleted_count + k.voided_count ? "warn" : undefined} />
             <Stat title="Refunds" value={aud(k.refund_cents)} sub={`${k.refund_count} refunds`} />
             <Stat title="Open exceptions" value={k.open_exception_count} sub={`${k.exception_count} raised · ${k.exceptions_per_100_transactions ?? "—"} per 100 txns`} tone={k.open_exception_count ? "warn" : "good"} icon={<ShieldAlert className="size-4" />} />
             <Stat title="Flagged value" value={aud(k.flagged_value_cents)} sub="Under review — not a confirmed loss" />
             <Stat title="Substantiated losses" value={aud(k.substantiated_loss_cents)} sub="Recorded by authorised reviewers" />
-            <Stat title="Discounts" value={aud(k.discount_cents)} />
+            {disc ? <Stat title="Discounts" value={aud(k.discount_cents)} /> : <Stat title="Discounts" value="—" sub="Not in your POS reports" />}
             <Stat title="Camera health" value={`${data.camera_health.online}/${data.camera_health.total}`} sub={data.camera_health.offline ? `${data.camera_health.offline} offline` : "All reporting"} tone={data.camera_health.offline ? "bad" : "good"} icon={<Camera className="size-4" />} />
             <Stat title="GST reported by POS" value={aud(k.gst_reported_cents)} />
           </div>

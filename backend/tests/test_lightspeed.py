@@ -241,6 +241,9 @@ def test_insights_hourly_sales_feed(world, db, tmp_path):
     assert t.completed_at == datetime(2026, 12, 11, 1, 2, 45, tzinfo=timezone.utc)  # 12:02 AEDT
     assert t.register_id == world.reg.id and t.operator_ref is None and t.order_id == "SP-81 1211010229"
     assert txs["8800000001 1211010235"].operator_ref == "Admin"
+    # the overview says payment methods and discounts aren't in these reports, instead of showing $0
+    ov = world.client.get("/api/dashboard/overview?date_from=2026-12-11&date_to=2026-12-11", headers=world.h).json()
+    assert ov["pos_data"] == {"payment_methods": False, "discounts": False}
     # the next hour's file repeats the day so far: only the new rows are imported
     _, again = _run(world, HOURLY_2)
     assert again["rows_duplicate"] == 4 and again["rows_inserted"] == 2, again
@@ -304,3 +307,14 @@ def test_failed_file_is_retried_and_unrecognised_files_are_not_kept(world, db, t
     from app.core.config import get_settings
     stored = " ".join(p.read_text() for p in (Path(get_settings().data_dir) / "imports").rglob("*.csv"))
     assert "0400000000" not in stored
+
+
+def test_overview_shows_payments_and_discounts_when_the_pos_has_them(world, db):
+    _integration(world)
+    at = datetime(2026, 12, 12, 2, 0, tzinfo=timezone.utc)
+    db.add(Transaction(organisation_id=world.org.id, location_id=world.loc.id, integration_id=world.integration_id,
+                       external_id="pay-1", status="completed", payment_method="card", gross_cents=1000,
+                       discount_cents=200, refund_cents=0, first_event_at=at, completed_at=at))
+    db.commit()
+    ov = world.client.get("/api/dashboard/overview?date_from=2026-12-12&date_to=2026-12-12", headers=world.h).json()
+    assert ov["pos_data"] == {"payment_methods": True, "discounts": True}
