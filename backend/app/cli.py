@@ -7,6 +7,18 @@ import sys
 from app.core.db import SessionLocal
 from app.core.logging import configure_logging
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def daily_hours(spec: str) -> dict:
+    """'08:30-22:00' -> the same span every day, in the location's trading_hours format."""
+    import re
+    m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]|24):([0-5]\d)", spec.strip())
+    if not m:
+        raise SystemExit(f"--hours must look like 08:30-22:00, got {spec!r}")
+    start, end = f"{m[1]}:{m[2]}", f"{m[3]}:{m[4]}"
+    return {d: [[start, end]] for d in WEEKDAYS}
+
 
 def main(argv=None) -> int:
     configure_logging("INFO")
@@ -22,6 +34,8 @@ def main(argv=None) -> int:
     o.add_argument("--admin-name", required=True)
     o.add_argument("--location-code", required=True)
     o.add_argument("--location-name", required=True)
+    o.add_argument("--hours", default=None, metavar="HH:MM-HH:MM",
+                   help="same trading hours every day, e.g. 08:30-22:00 (enables the outside-trading-hours rule)")
     sub.add_parser("enforce-retention")
     m = sub.add_parser("media-maintenance", help="sync camera paths to the relay, index recordings, check health")
     m.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
@@ -42,11 +56,12 @@ def main(argv=None) -> int:
         print(json.dumps(reset_demo(days=a.days), indent=2, default=str))
     elif a.cmd == "create-org":
         from app.seed.bootstrap import add_location, create_organisation
+        hours = daily_hours(a.hours) if a.hours else None
         pw = getpass.getpass("Owner password (min 12 chars): ")
         with SessionLocal() as db:
             org, user = create_organisation(db, name=a.name, slug=a.slug, admin_email=a.email, admin_password=pw,
                                             admin_name=a.admin_name)
-            add_location(db, org, a.location_code, a.location_name)
+            add_location(db, org, a.location_code, a.location_name, trading_hours=hours)
             db.commit()
             print(f"created organisation {org.id} and owner {user.email}")
     elif a.cmd == "enforce-retention":

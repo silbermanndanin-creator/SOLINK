@@ -17,6 +17,14 @@ export function Label({ className, ...p }: React.LabelHTMLAttributes<HTMLLabelEl
   return <label className={cn("text-xs font-medium text-muted-foreground", className)} {...p} />;
 }
 
+// Links the label to a single form control (htmlFor/id) so screen readers and getByLabel find it.
 export function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={cn("flex flex-col gap-1", className)}><Label>{label}</Label>{children}</div>;
+  const auto = React.useId();
+  let control = children;
+  let id: string | undefined;
+  if (React.isValidElement<{ id?: string }>(children) && typeof children.type !== "symbol") {
+    id = children.props.id ?? auto;
+    if (!children.props.id) control = React.cloneElement(children, { id });
+  }
+  return <div className={cn("flex flex-col gap-1", className)}><Label htmlFor={id}>{label}</Label>{control}</div>;
 }

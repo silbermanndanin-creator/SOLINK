@@ -1,0 +1,6 @@
+# Keep LF line endings on every platform (a Windows checkout with CRLF breaks shell scripts and container config).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.mp4 binary
+*.onnx binary

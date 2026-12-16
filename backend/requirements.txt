@@ -12,6 +12,8 @@ cryptography==44.0.0
 python-multipart==0.0.19
 redis==5.2.1
 celery==5.4.0
+# kombu >= 5.6 needs redis-py >= 6.1; pin to the version that matches redis==5.2.1 (unpinned, workers failed to start)
+kombu==5.4.2
 tzdata==2026.6
 httpx==0.28.1
 email-validator==2.2.0

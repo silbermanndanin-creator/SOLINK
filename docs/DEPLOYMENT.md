@@ -36,7 +36,10 @@ docker compose up -d --build
 The stack includes the `mediamtx` video relay (image `bluenviron/mediamtx:1.22.1-ffmpeg`, not published on any port)
 and a `recordings` volume shared with `api` and `worker`. Size that volume's disk for your retention period (see the
 table above). The relay pulls cameras over RTSP/TCP, so the Docker host must be able to reach the camera VLAN.
-**Note:** this Compose file, including the relay image tag, has not yet been run on a Docker host (see PROGRESS.md).
+This Compose stack was built and run on Linux (Docker 29, Compose v5) against a simulated RTSP camera with a password;
+it has not yet run on Docker Desktop for Windows or against real store cameras. For a Windows store PC, follow
+[WINDOWS_STORE_PC.md](WINDOWS_STORE_PC.md). `scripts/make-env.py` creates `.env` with fresh secrets (also usable on Windows
+through Docker, no Python needed).
 
 ```bash
 docker compose ps

@@ -84,6 +84,10 @@ services:
     restart: unless-stopped
     environment: *api-env
     command: ["celery", "-A", "app.workers.celery_app.celery", "worker", "--loglevel=INFO", "--concurrency=2"]
+    healthcheck:  # the image's default check probes the API port, which the worker does not serve
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app.celery inspect ping -d celery@$$HOSTNAME --timeout 10 | grep -q pong"]
+      interval: 60s
+      timeout: 20s
     volumes: [appdata:/data, recordings:/recordings, "${SV_IMPORT_FOLDER:-./data/pos-drop}:/pos-drop:ro"]
     depends_on: [api]
     networks: [internal]
@@ -93,6 +97,7 @@ services:
     restart: unless-stopped
     environment: *api-env
     command: ["celery", "-A", "app.workers.celery_app.celery", "beat", "--loglevel=INFO", "--schedule=/data/celerybeat-schedule"]
+    healthcheck: { disable: true }  # no port to probe; check with `docker compose logs beat`
     volumes: [appdata:/data]
     depends_on: [api]
     networks: [internal]

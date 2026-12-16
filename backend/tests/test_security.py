@@ -158,3 +158,13 @@ def test_production_rejects_placeholder_secrets():
         with pytest.raises(ValidationError):
             Settings(**{**good, **bad})
     Settings(environment="development")  # dev defaults remain usable
+
+
+def test_cli_daily_hours():
+    import pytest as _pytest
+    from app.cli import daily_hours
+    h = daily_hours("08:30-22:00")
+    assert h["mon"] == [["08:30", "22:00"]] and len(h) == 7
+    for bad in ("8:30-22:00", "08:30", "25:00-26:00", "08:30-22:60"):
+        with _pytest.raises(SystemExit):
+            daily_hours(bad)
