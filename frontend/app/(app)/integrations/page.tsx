@@ -53,6 +53,7 @@ export default function Integrations() {
                     <code className="mx-1 rounded bg-muted px-1">X-StoreVision-Signature: t=&lt;unix&gt;,v1=&lt;hex HMAC-SHA256(secret, t + &quot;.&quot; + body)&gt;</code>
                     {secret && secret.id === i.id && <div className="mt-2 rounded border border-warning bg-warning/10 p-2 text-foreground">New secret (shown once): <code className="break-all">{secret.value}</code></div>}</div>}
                   <div className="flex flex-wrap gap-2">
+                    {i.kind === "folder" && <div className="w-full text-xs text-muted-foreground">Checks <code>{i.config?.folder_path}</code> every 5 minutes for <b>{i.config?.pattern || "*.csv"}</b>. Files are only read, never changed or moved.</div>}
                     {i.kind === "email" && <div className="w-full text-xs text-muted-foreground">Checks <b>{i.config?.imap_username}</b> on {i.config?.imap_host} every 5 minutes{i.config?.from_filter ? <> for mail from <b>{i.config.from_filter}</b></> : null} and imports CSV attachments (also inside .zip). The mailbox is only read: nothing is marked read, moved or deleted.{!i.has_secret && <span className="text-warning"> Set the mailbox password to start.</span>}</div>}
                     {["csv", "folder", "email"].includes(i.kind) && can("pos.import") && <Button size="sm" onClick={() => setWizard(i)}><Upload />Import CSV</Button>}
                     {i.kind === "email" && can("integrations.manage") && <Button size="sm" variant="outline" onClick={() => setMailPw(i)}>{i.has_secret ? "Change mailbox password" : "Set mailbox password"}</Button>}
@@ -81,14 +82,16 @@ export default function Integrations() {
   );
 }
 
+const LS_PATTERN = "sales_feed*.csv, list_of_all_deleted_orders*.csv";
+
 function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: () => void; onCreated: () => void }) {
   const { me } = useSession();
-  const [f, setF] = useState<any>({ preset: "", staff_names: false, name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "", base_url: "", path: "", query: "", imap_host: "imap.gmail.com", imap_port: "993", imap_security: "ssl", imap_username: "", from_filter: "", mailbox: "INBOX" });
+  const [f, setF] = useState<any>({ preset: "", staff_names: false, name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "/pos-drop", pattern: "", base_url: "", path: "", query: "", imap_host: "imap.gmail.com", imap_port: "993", imap_security: "ssl", imap_username: "", from_filter: "", mailbox: "INBOX" });
   const [err, setErr] = useState<string | null>(null);
   const lifecycle = ["deletion_events", "void_events", "line_void_events", "modification_events"];
   const save = async () => {
     const config: any = f.preset ? { preset: f.preset } : {};
-    if (f.kind === "folder") config.folder_path = f.folder_path;
+    if (f.kind === "folder") Object.assign(config, { folder_path: f.folder_path, pattern: f.pattern.trim() || (f.preset ? LS_PATTERN : "*.csv") });
     if (f.kind === "rest") Object.assign(config, { base_url: f.base_url, path: f.path });
     if (f.kind === "database") config.query = f.query;
     if (f.kind === "email") Object.assign(config, { imap_host: f.imap_host.trim(), imap_port: Number(f.imap_port) || 993, imap_security: f.imap_security,
@@ -119,7 +122,12 @@ function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: (
             <option value="final_only">Only final completed transactions</option><option value="event_stream">Lifecycle events (deletions, voids, edits)</option></Select></Field>
           {f.export_mode === "final_only" && <p className="text-xs text-warning">{meta.final_only_warning}</p>}
           </>}
-          {f.kind === "folder" && <Field label="Folder path on the server (read-only)"><Input value={f.folder_path} onChange={(e) => setF({ ...f, folder_path: e.target.value })} /></Field>}
+          {f.kind === "folder" && <div className="space-y-3 rounded-md border p-3">
+            <p className="text-xs text-muted-foreground">Checked every 5 minutes; files are only read, never changed or moved. In Docker the folder set as <code>SV_IMPORT_FOLDER</code> in <code>.env</code> (for example your Downloads folder) appears as <code>/pos-drop</code>. Only files matching the names below are imported, so other files in the folder are never touched.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Folder path on the server (read-only)"><Input value={f.folder_path} onChange={(e) => setF({ ...f, folder_path: e.target.value })} /></Field>
+              <Field label="File names (comma-separated)"><Input placeholder={f.preset ? LS_PATTERN : "*.csv"} value={f.pattern} onChange={(e) => setF({ ...f, pattern: e.target.value })} /></Field></div>
+          </div>}
           {f.kind === "rest" && <div className="grid grid-cols-2 gap-3"><Field label="Base URL"><Input value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Field>
             <Field label="Records path"><Input value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })} /></Field></div>}
           {f.kind === "email" && <div className="space-y-3 rounded-md border p-3">

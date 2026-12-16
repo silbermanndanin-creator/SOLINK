@@ -187,3 +187,31 @@ def test_repeated_deletions_on_one_register(world, db):
                                                       ExceptionEvent.rule_code == "Q_REPEATED_DELETIONS_REGISTER")))
     assert len(xs) == 1 and xs[0].register_id != world.reg.id
     assert xs[0].operator_ref is None and "not a finding of wrongdoing" in xs[0].explanation
+
+
+def test_watched_downloads_folder_imports_only_lightspeed_files(world, db, tmp_path):
+    """A shared folder such as Downloads: only the Lightspeed report names are read; other files are never copied."""
+    from app.models import PosIntegration
+    from app.services.sync import scan_folder
+    (tmp_path / "sales_feed_20261210_export_3.csv").write_text(SALES)
+    (tmp_path / "list_of_all_deleted_orders (1).csv").write_text(DELETED)
+    (tmp_path / "bank_statement.csv").write_text("date,amount\n2026-12-10,5\n")
+    (tmp_path / "photo.jpg").write_bytes(b"\xff\xd8")
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "LS downloads", "kind": "folder", "location_id": world.loc.id,
+        "config": {"preset": "lightspeed_o_series", "folder_path": str(tmp_path),
+                   "pattern": "sales_feed*.csv, list_of_all_deleted_orders*.csv"}})
+    assert r.status_code == 201, r.text
+    iid = r.json()["id"]
+    assert world.client.post(f"/api/integrations/{iid}/test", headers=world.h).json()["message"] == "2 matching file(s)"
+    integ = db.get(PosIntegration, iid)
+    assert scan_folder(db, integ) == 2
+    names = sorted(j.source_name for j in db.scalars(select(PosImportJob).where(PosImportJob.integration_id == iid)))
+    assert names == ["list_of_all_deleted_orders (1).csv", "sales_feed_20261210_export_3.csv"]
+    # downloading the same report again (new name, same content) imports nothing new
+    (tmp_path / "list_of_all_deleted_orders (2).csv").write_text(DELETED)
+    assert scan_folder(db, integ) == 0
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "bad", "kind": "folder", "location_id": world.loc.id,
+        "config": {"folder_path": str(tmp_path), "pattern": "../*.csv"}})
+    assert r.status_code == 422

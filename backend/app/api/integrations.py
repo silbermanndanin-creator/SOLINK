@@ -95,6 +95,10 @@ def _check(body, scope, db):
         if lifecycle & set(body.capabilities):
             raise HTTPException(422, "a final-only export cannot provide lifecycle events "
                                      f"({sorted(lifecycle & set(body.capabilities))})")
+    if body.kind == "folder":
+        pats = [x.strip() for x in str((body.config or {}).get("pattern") or "*.csv").split(",") if x.strip()]
+        if any("/" in x or "\\" in x or ".." in x for x in pats):
+            raise HTTPException(422, "file name patterns cannot contain folders")
     if body.kind == "email":
         cfg = body.config or {}
         if not str(cfg.get("imap_host", "")).strip() or not str(cfg.get("imap_username", "")).strip():
