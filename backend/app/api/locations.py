@@ -14,7 +14,8 @@ from app.core.money import MoneyParseError, parse_money_to_cents
 from app.core.security import decrypt_secret, encrypt_secret
 from app.core.timeutil import utcnow
 from app.models import (Camera, CameraHealthEvent, CameraStream, ClockCalibration, Location, ReconciliationRecord,
-                        Register, RegisterCameraMapping, Transaction, TransactionEvent)
+                        Register, RegisterCameraMapping, SavedClip, Transaction, TransactionEvent, VideoEvent,
+                        VideoSegment)
 from app.services.audit import audit
 from app.services.playback import add_calibration, calibration_stats
 
@@ -358,6 +359,25 @@ def patch_camera(cid: int, body: CameraPatch, scope: Scope = Depends(require("ca
     db.commit()
     _relay_sync(db)
     return cam_out(db, c, show_urls=True)
+
+
+@router.delete("/cameras/{cid}", status_code=204)
+def delete_camera(cid: int, scope: Scope = Depends(require("cameras.manage")), db: Session = Depends(get_db)):
+    """Remove a camera that has no footage (e.g. registered with the wrong address).
+
+    A camera with recordings, clips or video events is evidence-bearing: it can be disabled, never deleted here.
+    """
+    c = db.get(Camera, cid)
+    scope.check_object(c)
+    for model, what in ((VideoSegment, "recordings"), (SavedClip, "saved clips"), (VideoEvent, "video events")):
+        if db.scalar(select(func.count()).select_from(model).where(model.camera_id == cid)):
+            raise HTTPException(409, f"This camera has {what}, so it can't be removed. Disable it instead; "
+                                     "its footage is deleted by the retention policy.")
+    audit(db, action="camera.deleted", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera", entity_id=c.id,
+          ip=scope.ip, details={"name": c.name})
+    db.delete(c)
+    db.commit()
+    _relay_sync(db)  # removes the camera's relay path
 
 
 @router.get("/cameras/{cid}/health")

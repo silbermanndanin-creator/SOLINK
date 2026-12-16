@@ -2847,6 +2847,40 @@
       }
      }
     }
+   },
+   "delete": {
+    "tags": [
+     "locations"
+    ],
+    "summary": "Delete Camera",
+    "description": "Remove a camera that has no footage (e.g. registered with the wrong address).\n\nA camera with recordings, clips or video events is evidence-bearing: it can be disabled, never deleted here.",
+    "operationId": "delete_camera_api_cameras__cid__delete",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Cid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/cameras/{cid}/health": {
