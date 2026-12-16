@@ -50,14 +50,28 @@ To get rid of a camera registered by mistake (for example the wrong channel), us
 recordings, saved clips or video events can be removed; a camera with footage can only be disabled, and its footage is
 deleted by the retention policy.
 
-**"Invalid data found when processing input"** for a Hikvision NVR channel usually means that channel has no camera on
-it. Check which channel numbers have cameras in the NVR's live view (channel N is `N01` main / `N02` sub).
+**"Invalid data found when processing input"** from a Hikvision NVR can mean a wrong password, a locked-out computer
+or a channel with no camera on it. Check the address and password in a player first, and which channel numbers have
+cameras in the NVR's live view (channel N is `N01` main / `N02` sub).
 
-**Retries and lockouts.** NVRs such as Hikvision lock out a user, or the whole client computer, after a few failed
-logins; the client is usually locked out for about 30 minutes, including from the NVR's own web page. The relay pulls each camera
-through `deploy/mediamtx/sv-pull.sh` (mounted at `/sv-pull.sh`; `SV_MEDIA_PULL_SCRIPT` if elsewhere). After a rejected
-login (`401`/`403`) it waits **1 hour**. Other failures back off 5 s → 30 s → 1 min → 5 min → 15 min, and a connection
-that lasted over 2 minutes resets the backoff. Check a new password in the NVR's own app before saving it.
+**Retries and lockouts.** NVRs such as Hikvision lock out the whole client computer after a few failed logins, usually
+for about 30 minutes, including from the NVR's own web page and other viewers on that computer. Some Hikvision NVRs
+report a wrong password as "Invalid data found when processing input" rather than "401 Unauthorized", so the relay
+treats **any** connection that fails to start as a possible failed login. It pulls each camera through
+`deploy/mediamtx/sv-pull.sh` (mounted at `/sv-pull.sh`; `SV_MEDIA_PULL_SCRIPT` if elsewhere):
+- only one camera at a time logs in to an NVR; the others wait until it is streaming or has failed;
+- failures are counted per NVR and login (username + password), shared by all cameras using that login; the next attempt
+  waits 30 s, then 5 min, then 1 hour (a `401`/`403` waits 1 hour straight away);
+- "404 Not Found" (no such channel; the login was accepted) backs off that camera only;
+- when the NVR can't be reached at all (connection refused, timed out, no route) no login happened, so the camera
+  retries after 5 s → 30 s → 1 min → 5 min and recording resumes soon after a power cut or NVR reboot;
+- a changed login (password fixed with **Edit**) is tried straight away; a stream that ran for 12 s clears that
+  login's failures, and a dropped stream reconnects after 5 s → 30 s → 1 min → 5 min;
+- camera passwords are replaced with `***` in the relay's log.
+
+Check a new password in the NVR's own app (or a player such as mpv) before saving it. If the NVR has locked the computer
+out, run `docker compose stop mediamtx`, wait about 30 minutes without trying to log in, fix the camera with **Edit**,
+then `docker compose start mediamtx`.
 
 ## 3. Map registers to cameras
 

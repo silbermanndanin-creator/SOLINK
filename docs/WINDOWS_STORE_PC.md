@@ -27,8 +27,8 @@ on Windows/Docker Desktop or against the real NVR; that is what the steps below 
    `rtsp://192.168.1.6:554/Streaming/Channels/101`, and enter `coogee` and its password when asked. If you see camera 1,
    StoreVision will be able to see it too. Then:
    - Camera N is `N01` for the main stream and `N02` for the sub stream: `201`/`202` is camera 2, and so on.
-   - A channel with no camera on it fails with "Invalid data found when processing input". At Coogee the counter
-     camera is channel 2 (`202`/`201`), not channel 1.
+   - "Invalid data found when processing input" can mean a wrong password (this NVR reports it that way), a
+     locked-out PC or an empty channel. At Coogee the counter camera plays on channel 2 (`202`/`201`).
    - In VLC, *Tools → Codec Information* shows the codec. **H264** plays in the browser. **H265/HEVC** records, but
      live view and playback in the browser will not work. Switching that camera's stream to H.264 is a change to the
      NVR, so decide on it deliberately.
