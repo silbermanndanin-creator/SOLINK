@@ -17,7 +17,11 @@ merged in PRs #1–#3.
   `test_lightspeed.py::test_insights_hourly_sales_feed`. Refund rows in this look have not been seen yet (assumed
   negative totals on the same Sale Number).
 - Use either this report or the Back Office Sales Feed for a store, not both (different transaction ids).
-- Still open: how the schedule is delivered (email needs the mailbox app password; Gmail said "not available").
+- Delivered by email to a Gmail mailbox (app password works). The first emailed file failed at the store because the
+  PC was not yet updated. Fixes from that: a failed folder/email file is tried again on the next check (on the same job,
+  so a file that keeps failing leaves one row), its old copy is replaced by one without customer names, a file the
+  Lightspeed preset can't recognise is never stored, and the import history shows why an import failed. Tested in
+  `test_lightspeed.py::test_failed_file_is_retried_and_unrecognised_files_are_not_kept`.
 
 ### Lightspeed one-click import from the Downloads folder — implemented and tested
 - At the store, the Back Office **Sales Feed** page only downloads (no schedule or email option). Folder sources now take

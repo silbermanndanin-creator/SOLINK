@@ -261,3 +261,46 @@ def test_insights_hourly_sales_feed(world, db, tmp_path):
                    "pattern": "sales_feed*.csv, list_of_all_deleted_orders*.csv"}})
     assert r.status_code == 201, r.text
     assert scan_folder(db, db.get(PosIntegration, r.json()["id"])) == 1
+
+
+def test_failed_file_is_retried_and_unrecognised_files_are_not_kept(world, db, tmp_path):
+    """A file that failed (e.g. before an update could read it) is imported on the next check, on the same job, and
+    its old copy is replaced by one without customer names. A file that still can't be read is never stored."""
+    import hashlib
+    from pathlib import Path
+    from app.models import PosIntegration
+    from app.services.sync import scan_folder
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    r = world.client.post("/api/integrations", headers=world.h, json={
+        "name": "LS retry", "kind": "folder", "location_id": world.loc.id,
+        "config": {"preset": "lightspeed_o_series", "folder_path": str(drop), "pattern": "sales_feed*.csv"}})
+    iid = r.json()["id"]
+    integ = db.get(PosIntegration, iid)
+    hourly = HOURLY_1.replace("SP-81 ", "SP-91 ").replace("Order-881 ", "Order-891 ").replace("88000000", "88100000")
+    # what an older version left behind: a failed job and a full copy of the file
+    old_copy = tmp_path / "old_copy.csv"
+    old_copy.write_text(hourly)
+    sha = hashlib.sha256(hourly.encode()).hexdigest()
+    old = PosImportJob(organisation_id=world.org.id, integration_id=iid, status="failed", source_name="email: x.csv",
+                       source_path=str(old_copy), file_sha256=sha, errors=[{"line": None, "error": "columns not recognised"}])
+    db.add(old)
+    db.commit()
+    (drop / "Sales_Feed_-_Today_Hourly_2026-12-11T1218.csv").write_text(hourly)
+    assert scan_folder(db, integ) == 1
+    jobs = db.scalars(select(PosImportJob).where(PosImportJob.integration_id == iid)).all()
+    assert len(jobs) == 1 and jobs[0].id == old.id
+    db.refresh(jobs[0])
+    assert jobs[0].status == "completed" and jobs[0].rows_inserted == 4, jobs[0].errors
+    assert "Sam Sample" not in Path(jobs[0].source_path).read_text()
+    assert scan_folder(db, integ) == 0  # imported files are not read again
+    # a file the preset doesn't recognise: one failed job, no copy, the same job on every later check
+    (drop / "sales_feed_other.csv").write_text("Customer,Phone\nSam Sample,0400000000\n")
+    scan_folder(db, integ)
+    scan_folder(db, integ)
+    bad = db.scalars(select(PosImportJob).where(PosImportJob.integration_id == iid,
+                                                PosImportJob.status == "failed")).all()
+    assert len(bad) == 1 and bad[0].source_path is None and "columns not recognised" in bad[0].errors[0]["error"]
+    from app.core.config import get_settings
+    stored = " ".join(p.read_text() for p in (Path(get_settings().data_dir) / "imports").rglob("*.csv"))
+    assert "0400000000" not in stored
