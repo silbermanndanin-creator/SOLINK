@@ -72,7 +72,8 @@ export default function Integrations() {
           <CardContent className="p-0">{!jobs.data ? <Loading /> : jobs.data.length === 0 ? <EmptyState title="No imports yet" /> : (
             <Table><THead><TR><TH>Started</TH><TH>Source</TH><TH>Status</TH><TH className="text-right">Rows</TH><TH className="text-right">New</TH><TH className="text-right">Duplicates</TH><TH className="text-right">Failed</TH><TH className="text-right">Exceptions</TH></TR></THead>
               <TBody>{jobs.data.map((j) => <TR key={j.id}><TD className="text-xs">{dateTime(j.started_at ?? j.created_at, tz, false)}</TD><TD className="text-xs">{j.source_name}</TD>
-                <TD><Badge variant={j.status === "completed" ? "success" : j.status === "failed" ? "high" : "medium"}>{label(j.status)}</Badge></TD>
+                <TD><Badge variant={j.status === "completed" ? "success" : j.status === "failed" ? "high" : "medium"}>{label(j.status)}</Badge>
+                  {j.status === "failed" && j.errors?.[0]?.error && <div className="mt-1 max-w-sm text-xs text-destructive">{j.errors[0].error}</div>}</TD>
                 <TD className="text-right tabular">{j.rows_total}</TD><TD className="text-right tabular">{j.rows_inserted}</TD><TD className="text-right tabular">{j.rows_duplicate}</TD>
                 <TD className="text-right tabular">{j.rows_failed}</TD><TD className="text-right tabular">{j.exceptions_created}</TD></TR>)}</TBody></Table>)}</CardContent></Card>
       </>}

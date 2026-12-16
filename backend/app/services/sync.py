@@ -17,23 +17,59 @@ from app.core.timeutil import utcnow
 log = logging.getLogger(__name__)
 
 
+def _unreadable_lightspeed(content: bytes) -> str | None:
+    """Why a file can't be minimised under the Lightspeed preset (then no copy of it may be kept), else None."""
+    from app.pos.adapters import read_csv_bytes
+    try:
+        headers, _ = read_csv_bytes(content)
+    except (ValueError, UnicodeDecodeError) as exc:
+        return f"could not read the CSV ({type(exc).__name__})"
+    if lightspeed.detect(headers) is None:
+        return ("ValueError: not a Lightspeed O-Series Sales Feed or Deleted Orders export (columns not recognised). "
+                "No copy of the file was kept.")
+    return None
+
+
 def _import_file(db: Session, integ: PosIntegration, name: str, content: bytes, sha: str) -> None:
-    """Store a copy of a dropped/emailed CSV (without customer names for Lightspeed) and import it as a job."""
-    dest = Path(get_settings().data_dir) / "imports" / str(integ.organisation_id) / f"{uuid.uuid4().hex}.csv"
+    """Store a copy of a dropped/emailed CSV (without customer names for Lightspeed) and import it as a job.
+
+    A file whose earlier import failed is tried again (e.g. after an update that understands it) on the same job, so a
+    file that keeps failing leaves one job in the history, not one every 5 minutes."""
+    job = db.scalars(select(PosImportJob).where(PosImportJob.integration_id == integ.id,
+                                                PosImportJob.file_sha256 == sha, PosImportJob.status == "failed")
+                     .order_by(PosImportJob.id.desc())).first()
+    preset = (integ.config or {}).get("preset") == lightspeed.PRESET
+    reason = _unreadable_lightspeed(content) if preset else None
+    old_copy = Path(job.source_path) if job and job.source_path else None
+    if reason:
+        # Customer names can't be removed from a file we don't recognise, so it is not stored at all.
+        if old_copy:
+            old_copy.unlink(missing_ok=True)
+        now = utcnow()
+        if job is None:
+            job = PosImportJob(organisation_id=integ.organisation_id, integration_id=integ.id, file_sha256=sha)
+            db.add(job)
+        job.status, job.source_name, job.source_path = "failed", name[:255], None
+        job.started_at = job.finished_at = now
+        job.errors = [{"line": None, "error": reason}]
+        db.commit()
+        return
+    dest = old_copy or Path(get_settings().data_dir) / "imports" / str(integ.organisation_id) / f"{uuid.uuid4().hex}.csv"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if (integ.config or {}).get("preset") == lightspeed.PRESET:
-        dest.write_bytes(lightspeed.minimise_csv_bytes(content))
-    else:
-        dest.write_bytes(content)  # a copy: the source is never modified
-    job = PosImportJob(organisation_id=integ.organisation_id, integration_id=integ.id, status="pending",
-                       source_name=name[:255], source_path=str(dest), file_sha256=sha)
-    db.add(job)
+    # a copy (the source is never modified); also replaces an older copy kept before names could be removed
+    dest.write_bytes(lightspeed.minimise_csv_bytes(content) if preset else content)
+    if job is None:
+        job = PosImportJob(organisation_id=integ.organisation_id, integration_id=integ.id, file_sha256=sha)
+        db.add(job)
+    job.status, job.source_name, job.source_path, job.errors = "pending", name[:255], str(dest), []
     db.commit()
     run_import_job(db, job.id)
 
 
 def _seen(db: Session, integ: PosIntegration) -> set:
-    return set(db.scalars(select(PosImportJob.file_sha256).where(PosImportJob.integration_id == integ.id)).all())
+    """Files already imported. Failed imports are not counted, so they are tried again on the next check."""
+    return set(db.scalars(select(PosImportJob.file_sha256).where(PosImportJob.integration_id == integ.id,
+                                                                 PosImportJob.status != "failed")).all())
 
 
 def scan_folder(db: Session, integ: PosIntegration) -> int:

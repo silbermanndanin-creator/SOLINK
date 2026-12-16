@@ -144,6 +144,8 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
   list_of_all_deleted_orders*.csv`) and download both reports after closing. The Back Office Sales Feed page has no
   schedule (download only), confirmed at the store.
 - **Manual**: export both reports and upload them.
+- A folder or email file whose import **failed** is tried again on the next check (same job). Under the Lightspeed
+  preset a file whose columns aren't recognised is not stored at all (its customer names can't be removed).
 - Folder file name patterns are matched ignoring letter case, so `sales_feed*.csv` also picks up
   `Sales_Feed_-_Today_Hourly_….csv`.
 - Insights look checked against one real "Today Hourly" file (16 Dec 2026, 327 sales): all rows parsed, no customer names kept.
