@@ -179,6 +179,23 @@ and import just the Lightspeed reports from it, so the daily job is one click on
 4. After the first scheduled email arrives, **Check now** (or wait 5 minutes): the import history shows
    `email: <file>.csv` rows. StoreVision never changes or deletes anything in the mailbox.
 
+## 5c. Video analytics: queue, wait time and tables
+
+Analytics run on the store PC only and are off for every camera until you turn them on. Turn them on only for the
+cameras you need (each one uses CPU):
+
+1. **Video Analytics → Cameras & zones.** On **COUNTER** (or **FRONT ENTRY**, whichever sees the queue): **Enable
+   analytics** (read and tick the conditions), then **Zones** → Type *Queue area* → click the corners of the floor where
+   customers queue → **Save zone**. The Overview then shows people in the queue per 15 minutes (line length) and an
+   estimated wait from the till sales (rough; online orders make it read low).
+2. **DINING**: enable analytics, **Zones** → Type *Table* → outline one table top (not the chairs) → **Save zone**; repeat
+   for each table you want timed. Then, when the tables are clean and empty, press **Mark clean** on each.
+3. Results appear a few minutes behind real time, from footage recorded after step 1. **Overview** → *Tables
+   (experimental)* shows how often each table was left, how long until it was cleared, and any table not cleared now.
+   If a table shows "not cleared" when it is clean (chairs moved, tablecloth, lights), press **Mark clean** again.
+
+Staff should know about camera analytics as part of your workplace surveillance notice.
+
 ## 6. Things to know
 
 - **Footage from before StoreVision was installed stays on the NVR only.** StoreVision records from the moment a camera

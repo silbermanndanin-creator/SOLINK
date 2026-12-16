@@ -52,8 +52,9 @@ def _zone(db: Session, scope: Scope, zid: int) -> tuple[CameraZone, Camera]:
 
 
 def zone_out(z: CameraZone) -> dict:
+    cfg = {k: v for k, v in (z.config or {}).items() if k != "reference"}  # the file path stays on the server
     return {"id": z.id, "camera_id": z.camera_id, "name": z.name, "zone_type": z.zone_type, "polygon": z.polygon,
-            "config": z.config or {}, "enabled": z.enabled}
+            "config": cfg, "enabled": z.enabled}
 
 
 def camera_out(db: Session, cam: Camera, names: dict[int, str]) -> dict:
@@ -187,8 +188,14 @@ def create_zone(camera_id: int, body: ZoneIn, scope: Scope = Depends(require("an
 def update_zone(zone_id: int, body: ZoneIn, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
     z, cam = _zone(db, scope, zone_id)
     body.check()
+    keep = body.zone_type == "table" and z.zone_type == "table" and body.polygon == z.polygon
+    old = dict(z.config or {})
     z.name, z.zone_type, z.polygon, z.enabled = body.name.strip(), body.zone_type, body.polygon, body.enabled
     z.config = {"in_side": body.in_side or "right"} if body.zone_type == "counting_line" else {}
+    if keep:  # the clean picture only fits the same outline: a moved table zone must be marked clean again
+        z.config = {k: old[k] for k in ("reference", "reference_at") if k in old}
+    elif old.get("reference"):
+        Path(old["reference"]).unlink(missing_ok=True)
     audit(db, action="analytics.zone_updated", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
           entity_id=cam.id, ip=scope.ip, details={"zone_id": z.id, "name": z.name, "type": z.zone_type})
     db.commit()
@@ -198,6 +205,8 @@ def update_zone(zone_id: int, body: ZoneIn, scope: Scope = Depends(require("anal
 @router.delete("/zones/{zone_id}", status_code=204)
 def delete_zone(zone_id: int, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
     z, cam = _zone(db, scope, zone_id)
+    if (z.config or {}).get("reference"):
+        Path(z.config["reference"]).unlink(missing_ok=True)
     audit(db, action="analytics.zone_deleted", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
           entity_id=cam.id, ip=scope.ip, details={"zone_id": z.id, "name": z.name})
     db.delete(z)
@@ -225,6 +234,41 @@ def snapshot(camera_id: int, scope: Scope = Depends(require("analytics.view")), 
     db.commit()
     return Response(r.stdout, media_type="image/jpeg", headers={"Cache-Control": "no-store",
                                                                "X-Frame-Time": iso(seg.start_at) or ""})
+
+
+@router.post("/zones/{zone_id}/mark-clean")
+def mark_table_clean(zone_id: int, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
+    """Save how a table looks clean, from the camera's most recent recording. Only the table area is kept, as a small
+    grey picture, and only when nobody is at the table."""
+    import cv2
+    scope.require("video.view")
+    z, cam = _zone(db, scope, zone_id)
+    if z.zone_type != "table":
+        raise HTTPException(422, "only table zones have a clean picture")
+    seg = db.scalar(select(VideoSegment).where(VideoSegment.camera_id == cam.id, VideoSegment.complete.is_(True))
+                    .order_by(VideoSegment.end_at.desc()).limit(1))
+    if seg is None or not Path(seg.file_path).is_file():
+        raise HTTPException(404, "no recording available for this camera yet")
+    try:
+        detector = vision.get_detector()
+    except vision.AnalyticsUnavailable as exc:
+        raise HTTPException(409, f"the person detector is needed for table timing: {exc}") from exc
+    frame = vision.latest_frame(Path(seg.file_path))
+    if frame is None:
+        raise HTTPException(502, "could not read a frame from the recording")
+    people = [d for d in detector.detect(frame, vision.camera_settings(cam)["min_confidence"], vehicles=False)
+              if d.kind == "person"]
+    if vision.person_at_table(people, z.polygon):
+        raise HTTPException(409, "someone is at this table in the latest recording; try again when it is empty")
+    grey, _ = vision.table_crop(frame, z.polygon)
+    path = vision.table_reference_path(cam, z.id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), grey)
+    z.config = {**(z.config or {}), "reference": str(path), "reference_at": iso(seg.end_at)}
+    audit(db, action="analytics.table_marked_clean", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
+          entity_id=cam.id, ip=scope.ip, details={"zone_id": z.id, "frame_time": iso(seg.end_at)})
+    db.commit()
+    return zone_out(z)
 
 
 class Region(BaseModel):
@@ -286,7 +330,8 @@ def motion_search(body: MotionSearchIn, scope: Scope = Depends(require("analytic
 
 
 EVENT_LABEL = {"person": "Possible person", "vehicle": "Possible vehicle",
-               "after_hours_person": "Possible person outside trading hours"}
+               "after_hours_person": "Possible person outside trading hours",
+               "table_dirty": "Table not cleared (experimental)"}
 
 
 def event_out(ev: VideoEvent, cam: Camera, zone_names: dict[int, str], names: dict[int, str]) -> dict:
@@ -437,14 +482,31 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
     ev_counts = dict(db.execute(select(VideoEvent.event_type, func.count()).join(Camera, Camera.id == VideoEvent.camera_id)
                                 .where(Camera.location_id == loc.id, VideoEvent.start_at >= start, VideoEvent.start_at < end)
                                 .group_by(VideoEvent.event_type)).all())
+    tables = []
+    for z in sorted((z for z in zones.values() if z.zone_type == "table"), key=lambda z: z.id):
+        evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "table_dirty",
+                                                       VideoEvent.start_at >= start, VideoEvent.start_at < end)
+                              .order_by(VideoEvent.start_at)))
+        cleared = [(e.end_at - e.start_at).total_seconds() / 60 for e in evs if (e.details or {}).get("outcome") == "cleared"]
+        still = next((e for e in reversed(evs) if (e.details or {}).get("outcome") == "open"), None)
+        tables.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
+                       "marked_clean_at": (z.config or {}).get("reference_at"), "times_left": len(evs),
+                       "cleared": len(cleared), "reoccupied": sum((e.details or {}).get("outcome") == "reoccupied" for e in evs),
+                       "avg_minutes_to_clear": round(sum(cleared) / len(cleared), 1) if cleared else None,
+                       "longest_minutes": round(max(cleared), 1) if cleared else None,
+                       "not_clear_since": iso(still.start_at) if still else None})
     audit(db, action="analytics.summary_viewed", org_id=scope.org_id, user_id=scope.user.id, entity_type="location",
           entity_id=loc.id, ip=scope.ip, details={"date": date_.isoformat()})
     db.commit()
     return {"location": {"id": loc.id, "name": loc.name, "timezone": loc.timezone}, "date": date_.isoformat(),
-            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts,
+            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts, "tables": tables,
             "notes": ["Counts are anonymous estimates from an automatic detector and can be wrong.",
                       "Estimated wait uses Little's law: average queue length divided by completed transactions per "
-                      "minute (at registers mapped to the camera, else the whole store). It is a rough guide only."]}
+                      "minute (at registers mapped to the camera, else the whole store). It is a rough guide only. "
+                      "Online and delivery orders are counted as served too, so the estimate reads low.",
+                      "Table timing is experimental: it compares each table with a picture of it clean, while nobody is at "
+                      "it. Moved chairs, lighting changes or a different tablecloth can look like a table not cleared; "
+                      "mark the table clean again when that happens."]}
 
 
 @router.post("/run")

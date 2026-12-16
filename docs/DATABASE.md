@@ -47,7 +47,9 @@ fields, `derived` flag, `raw_record_ids`), `payments`, `refunds`, `discounts`, `
 
 **Analytics** — `cameras` gains `analytics_enabled` (default false), `analytics_config` (JSON settings),
 `analytics_ack_by`/`analytics_ack_at` (who acknowledged the privacy conditions, when). `camera_zones` (type occupancy |
-queue | after_hours | counting_line, normalised polygon or 2-point line, `config.in_side`, `enabled`). `video_segments`
+queue | after_hours | counting_line | table, normalised polygon or 2-point line, `config.in_side`; table zones keep
+`config.reference` (server path of the clean-table crop, never returned by the API) and `config.reference_at`, `enabled`).
+`video_events.event_type` `table_dirty` (details: `outcome` cleared | reoccupied | open, `max_changed`, `experimental`). `video_segments`
 gains `analysed_at`, `analysis_version` (-1 = claimed) and `analysis_error`. `motion_index` (one per segment: sample
 offsets, grid size, bit-packed cells, active fraction). `analytics_samples` (camera × zone × minute bucket; unique
 `(camera_id, zone_key, bucket_start)`, zone_key 0 = whole picture; counts only). `video_events` (presence episodes:

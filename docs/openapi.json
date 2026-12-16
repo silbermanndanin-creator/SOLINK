@@ -5403,6 +5403,47 @@
     }
    }
   },
+  "/api/analytics/zones/{zone_id}/mark-clean": {
+   "post": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "Mark Table Clean",
+    "description": "Save how a table looks clean, from the camera's most recent recording. Only the table area is kept, as a small\ngrey picture, and only when nobody is at the table.",
+    "operationId": "mark_table_clean_api_analytics_zones__zone_id__mark_clean_post",
+    "parameters": [
+     {
+      "name": "zone_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Zone Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/analytics/motion-search": {
    "post": {
     "tags": [
