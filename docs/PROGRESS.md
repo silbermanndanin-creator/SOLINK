@@ -8,6 +8,20 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Camera login lockout fix and camera editing — implemented and tested
+- Found at the store: a wrong camera password was retried every 5 s, so the Hikvision NVR locked the store PC out,
+  including from its own web page. Cameras are now pulled by `deploy/mediamtx/sv-pull.sh`:
+  - after a rejected login (401/403) it waits 1 hour;
+  - other failures back off 5 s → 30 s → 1 min → 5 min → 15 min;
+  - a connection lasting over 2 minutes resets the backoff;
+  - changing the camera restarts the script immediately.
+  Real-relay check against a password-protected simulated NVR: a wrong password made 1 attempt in 45 s (previously
+  about 9); fixing it connected at once; repeated changes left exactly one pull running; disabling left none.
+- **Edit** dialog for cameras: name, stream URLs, and a new username and/or password (empty = keep). In PATCH, username
+  and password now update independently.
+- Still open at the store: the first camera showed "Invalid data found when processing input" before the lockout.
+  Re-test once the correct `coogee` password is saved.
+
 ### Recording schedule and storage guard — implemented and tested
 - Per-camera **Record: always / trading hours only** (`cameras.record_schedule`, migration 0007): uses the location's
   trading hours ± `SV_RECORD_TRADING_MARGIN_MINUTES` (30). Live view stays on and health reports *paused*, not

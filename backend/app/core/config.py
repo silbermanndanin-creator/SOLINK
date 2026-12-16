@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     share_link_max_hours: int = 168
     public_base_url: str = ""
     record_segment_seconds: int = 300
+    # Camera pull script as the relay sees it (deploy/mediamtx/sv-pull.sh; mounted at /sv-pull.sh by docker-compose)
+    media_pull_script: str = "/sv-pull.sh"
     # Recording storage guard (checked every maintenance run). When recordings exceed recording_max_gb, or free space
     # on the recordings disk drops below recording_min_free_gb, the oldest footage not on a retention hold is deleted
     # first. 0 disables the size cap. On Docker Desktop the free-space figure is that of Docker's virtual disk, not the

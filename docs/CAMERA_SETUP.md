@@ -43,6 +43,15 @@ Locations → Register camera. Enter the RTSP URL and, separately, the username/
 
 Use a dedicated **read-only / viewer** account on each camera or NVR. Do not change live camera or NVR settings from StoreVision.
 
+To fix a camera's address or login later, use **Edit** in the camera table. Leave username or password empty to keep
+the saved one. Saving reconnects the camera straight away.
+
+**Retries and lockouts.** NVRs such as Hikvision lock out a user, or the whole client computer, after a few failed
+logins; the client is usually locked out for about 30 minutes, including from the NVR's own web page. The relay pulls each camera
+through `deploy/mediamtx/sv-pull.sh` (mounted at `/sv-pull.sh`; `SV_MEDIA_PULL_SCRIPT` if elsewhere). After a rejected
+login (`401`/`403`) it waits **1 hour**. Other failures back off 5 s → 30 s → 1 min → 5 min → 15 min, and a connection
+that lasted over 2 minutes resets the backoff. Check a new password in the NVR's own app before saving it.
+
 ## 3. Map registers to cameras
 
 Locations → a register → Link camera. Each link has:

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import tempfile
 import uuid
 
@@ -36,6 +37,7 @@ if MEDIAMTX_BIN and _shutil.which("ffmpeg"):
         "SV_MEDIA_RELAY_HLS_URL": f"http://127.0.0.1:{RELAY['hls']}",
         "SV_MEDIA_RELAY_PLAYBACK_URL": f"http://127.0.0.1:{RELAY['playback']}",
         "SV_MEDIA_RELAY_PASSWORD": RELAY["password"], "SV_RECORDINGS_DIR": RELAY["recordings"],
+        "SV_MEDIA_PULL_SCRIPT": str(Path(__file__).resolve().parents[2] / "deploy" / "mediamtx" / "sv-pull.sh"),
         "SV_RECORD_SEGMENT_SECONDS": "4", "SV_CAMERA_OFFLINE_AFTER_SECONDS": "12"})
 
 import pytest  # noqa: E402

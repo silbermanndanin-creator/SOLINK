@@ -22,6 +22,7 @@ export default function Locations() {
   const [mapFor, setMapFor] = useState<any>(null);
   const [calFor, setCalFor] = useState<any>(null);
   const [addCam, setAddCam] = useState(false);
+  const [editCam, setEditCam] = useState<any>(null);
   const [camErr, setCamErr] = useState<string | null>(null);
   const patchCam = async (id: number, body: Record<string, unknown>) => {
     setCamErr(null);
@@ -61,6 +62,7 @@ export default function Locations() {
                 : c.record_schedule === "trading_hours" ? "Trading hours only" : "Always"}</TD>
               <TD className="text-xs">{c.audio_enabled ? "On" : "Off"}</TD>
               {can("cameras.manage") && <TD className="space-x-1 whitespace-nowrap">
+                <Button size="sm" variant="outline" onClick={() => setEditCam(c)}>Edit</Button>
                 <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { enabled: !c.enabled })}>{c.enabled ? "Disable" : "Enable"}</Button>
                 <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { recording_enabled: !c.recording_enabled })}>{c.recording_enabled ? "Stop recording" : "Record"}</Button>
                 <Button size="sm" variant="ghost" onClick={() => {
@@ -70,6 +72,7 @@ export default function Locations() {
       </div>
       {mapFor && <MapCamera reg={mapFor} cams={(cams.data ?? []).filter((c) => c.location_id === mapFor.location_id)} onClose={() => setMapFor(null)} onSaved={() => { setMapFor(null); regs.reload(); }} />}
       {calFor && <Calibrate reg={calFor} onClose={() => setCalFor(null)} onSaved={() => { setCalFor(null); regs.reload(); }} />}
+      {editCam && <EditCamera cam={editCam} onClose={() => setEditCam(null)} onSaved={() => { setEditCam(null); cams.reload(); }} />}
       {addCam && locationId && <AddCamera locationId={locationId} onClose={() => setAddCam(false)} onSaved={() => { setAddCam(false); cams.reload(); }} />}
     </div>
   );
@@ -110,6 +113,32 @@ function Calibrate({ reg, onClose, onSaved }: any) {
       <Field label="Time visible on CCTV"><Input type="datetime-local" step={1} value={video} onChange={(e) => setVideo(e.target.value)} /></Field>
       {pos && video && <p className="text-xs text-muted-foreground">Sample offset: {((new Date(video).getTime() - new Date(pos).getTime()) / 1000).toFixed(1)} s</p>}
       {err && <p className="text-xs text-destructive">{err}</p>}<div className="flex justify-end"><Button onClick={save} disabled={!pos || !video}>Add sample</Button></div></div></DialogContent></Dialog>;
+}
+
+function EditCamera({ cam, onClose, onSaved }: any) {
+  const url = (kind: string) => cam.streams.find((s: any) => s.kind === kind)?.url ?? "";
+  const [f, setF] = useState({ name: cam.name, main: url("main"), sub: url("sub"), username: "", password: "" });
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    const body: Record<string, unknown> = {};
+    if (f.name !== cam.name) body.name = f.name;
+    if (f.main !== url("main") || f.sub !== url("sub"))
+      body.streams = [f.main && { kind: "main", url: f.main }, f.sub && { kind: "sub", url: f.sub }].filter(Boolean);
+    if (f.username) body.username = f.username;
+    if (f.password) body.password = f.password;
+    if (!Object.keys(body).length) return onClose();
+    try { await api(`/api/cameras/${cam.id}`, { method: "PATCH", json: body }); onSaved(); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  };
+  return <Dialog open onOpenChange={(o) => !o && onClose()}><DialogContent title={`Edit camera: ${cam.name}`} description="Leave username or password empty to keep the saved one. Saving reconnects the camera straight away.">
+    <div className="space-y-3">
+      <Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+      <Field label="Main stream RTSP URL (recorded)"><Input value={f.main} onChange={(e) => setF({ ...f, main: e.target.value })} /></Field>
+      <Field label="Sub stream RTSP URL (optional)"><Input value={f.sub} onChange={(e) => setF({ ...f, sub: e.target.value })} /></Field>
+      <div className="grid grid-cols-2 gap-2"><Field label="New username"><Input autoComplete="off" placeholder={cam.has_credentials ? "unchanged" : ""} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+        <Field label="New password"><Input type="password" autoComplete="new-password" placeholder={cam.has_credentials ? "unchanged" : ""} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field></div>
+      <p className="text-xs text-muted-foreground">If the camera or NVR rejects the login, StoreVision waits an hour before trying again, so a wrong password cannot lock you out. Check the password works in the NVR&apos;s own app first.</p>
+      {err && <p className="text-xs text-destructive">{err}</p>}<div className="flex justify-end"><Button onClick={save} disabled={!f.name || !f.main}>Save</Button></div></div></DialogContent></Dialog>;
 }
 
 function AddCamera({ locationId, onClose, onSaved }: any) {
