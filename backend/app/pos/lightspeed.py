@@ -6,6 +6,12 @@ Built from real exports supplied by the business (Dec 2026), not from an API. Tw
   Columns: SaleID, SaleNo, SaleDate, SiteName, TerminalName, CustomerName, Operator, Notes, LinkedSaleID,
   Net Amount, Tax Amount, Tip, Total. Amounts are dollars; times are local site time without an offset.
   A refund is its own row with negative amounts and LinkedSaleID pointing at the original sale (and vice versa).
+* **Sales Feed (Insights look, e.g. a scheduled "Sales Feed - Today Hourly")**: one row per closed sale.
+  Columns: (blank row number), Sale Closed Time, Sale Closed Staff Name, Site Name, Name, Closed Register Name,
+  Sale Number, Addon Name, Total Ex Tax, Total Tax, Total Inc Tax. No sale id: the Sale Number (order number plus a
+  timestamp, the same value as the Back Office SaleNo) identifies the transaction. "Name" is the customer and is removed;
+  "Addon Name" (e.g. Bite, Deliverect) is the ordering channel and kept. A schedule such as "Today Hourly" resends the
+  whole day each time; rows already imported are recognised and skipped.
 * **Deleted Orders** ("list of all deleted orders", CSV): one row per deleted order.
   Columns: Sale Number, Table Number, Order Opened Time, Order Opened Staff Name, Register - Order Opened,
   Order Deleted Time, Order Deleted Staff Name, Register - Order Deleted, Deleted Order Value (ex. tax),
@@ -24,8 +30,9 @@ from app.pos.mapping import RowError
 
 PRESET = "lightspeed_o_series"
 LABEL = "Lightspeed Restaurant O-Series (report exports)"
-SALES_FEED, DELETED_ORDERS = "sales_feed", "deleted_orders"
+SALES_FEED, SALES_INSIGHTS, DELETED_ORDERS = "sales_feed", "sales_insights", "deleted_orders"
 SALES_COLUMNS = {"SaleID", "SaleNo", "SaleDate", "TerminalName", "Operator", "LinkedSaleID", "Net Amount", "Tax Amount", "Total"}
+INSIGHTS_COLUMNS = {"Sale Closed Time", "Sale Number", "Closed Register Name", "Total Ex Tax", "Total Tax", "Total Inc Tax"}
 DELETED_COLUMNS = {"Sale Number", "Order Opened Time", "Order Deleted Time", "Register - Order Deleted",
                    "Deleted Order Value (inc. tax)"}
 CAPABILITIES = ["completed_transactions", "refund_events", "deletion_events"]
@@ -41,6 +48,8 @@ def detect(headers: list[str]) -> str | None:
     hs = {h.strip() for h in headers}
     if SALES_COLUMNS <= hs:
         return SALES_FEED
+    if INSIGHTS_COLUMNS <= hs:
+        return SALES_INSIGHTS
     if DELETED_COLUMNS <= hs:
         return DELETED_ORDERS
     return None
@@ -49,9 +58,11 @@ def detect(headers: list[str]) -> str | None:
 def minimise(row: dict) -> dict:
     """Drop customer personal information before the row is stored. Delivery platforms are kept as a channel."""
     out = dict(row)
-    if "CustomerName" in out:
-        name = (out["CustomerName"] or "").strip()
-        out["CustomerName"] = name if name.lower() in DELIVERY_CHANNELS else ("[customer removed]" if name else "")
+    # "CustomerName" in the Back Office export; "Name" in the Insights look (where the site is "Site Name").
+    for col in ("CustomerName", "Name"):
+        if col in out:
+            name = (out[col] or "").strip()
+            out[col] = name if name.lower() in DELIVERY_CHANNELS else ("[customer removed]" if name else "")
     if "Notes" in out:
         out["Notes"] = "[removed]" if (out["Notes"] or "").strip() else ""
     return out
@@ -105,8 +116,8 @@ class LightspeedParser:
         v = self._s(row, col)
         return None if v is None or v.lower() in self.placeholders else v
 
-    def _site(self, row: dict) -> str | None:
-        site = self._s(row, "SiteName")
+    def _site(self, row: dict, col: str = "SiteName") -> str | None:
+        site = self._s(row, col)
         if site and self.cfg.site_codes:
             if site not in self.cfg.site_codes:
                 raise RowError(f"site {site!r} is not mapped to a location (Lightspeed settings of this integration)")
@@ -115,7 +126,11 @@ class LightspeedParser:
 
     # ---- reports
     def parse(self, kind: str, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
-        return self._sale(row, line, raw_id) if kind == SALES_FEED else self._deleted(row, line, raw_id)
+        if kind == SALES_FEED:
+            return self._sale(row, line, raw_id)
+        if kind == SALES_INSIGHTS:
+            return self._insights_sale(row, line, raw_id)
+        return self._deleted(row, line, raw_id)
 
     def _sale(self, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
         sale_id = self._s(row, "SaleID")
@@ -138,6 +153,30 @@ class LightspeedParser:
                                    gst_cents=-tax if tax is not None else None, discriminator=f"refund:{sale_id}", **base)]
         return [CanonicalEvent(event_type="completed", external_transaction_id=sale_id, completed_at=pt.utc,
                                gross_cents=total, net_cents=net, gst_cents=tax, amount_cents=total, **base)]
+
+    def _insights_sale(self, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
+        number = self._s(row, "Sale Number")
+        if not number:
+            raise RowError("Sale Number is empty")
+        raw_t, pt = self._time(row, "Sale Closed Time")
+        total, net, tax = (self._money(row, "Total Inc Tax"), self._money(row, "Total Ex Tax"),
+                           self._money(row, "Total Tax"))
+        if total is None:
+            raise RowError("Total Inc Tax is empty")
+        base = dict(external_transaction_id=number, event_time=pt.utc, event_time_raw=raw_t, time_ambiguous=pt.ambiguous,
+                    order_id=number, location_code=self._site(row, "Site Name"),
+                    register_code=self._s(row, "Closed Register Name"),
+                    operator_ref=self._operator(row, "Sale Closed Staff Name"), raw_record_ids=[raw_id] if raw_id else [],
+                    source_line=line)
+        if total < 0:
+            # This look has no link to the original sale: a refund is recorded on the transaction with the same Sale
+            # Number (its own closed time keeps several refunds apart).
+            amount = -total
+            return [CanonicalEvent(event_type="refunded", amount_cents=amount, refund_cents=amount, gross_cents=None,
+                                   net_cents=-net if net is not None else None, gst_cents=-tax if tax is not None else None,
+                                   discriminator=f"refund:{raw_t}", **base)]
+        return [CanonicalEvent(event_type="completed", completed_at=pt.utc, gross_cents=total, net_cents=net, gst_cents=tax,
+                               amount_cents=total, **base)]
 
     def _deleted(self, row: dict, line: int, raw_id: int | None) -> list[CanonicalEvent]:
         number = self._s(row, "Sale Number")
