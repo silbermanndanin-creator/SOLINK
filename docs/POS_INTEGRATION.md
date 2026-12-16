@@ -120,19 +120,20 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
   The `SaleNo` suffix (e.g. `1215061718`) appears to be the order's opening time in UTC (MMDDhhmmss). StoreVision does not rely on it.
 - **Locations**: the Deleted Orders report has no site column, so the integration's location is used. For a multi-site
   Sales Feed, set `config.lightspeed.site_codes` (`{"Coogee": "COOGEE"}`); an unmapped site fails that row.
-- **Staff**: `* STAFF *` is treated as "no operator" (it identifies nobody); other values (e.g. `Admin`) are kept as the
-  operator reference. Staff-based rules (H, G, O) stay off unless the source is created with *the exports name individual
-  staff* ticked, which needs authorisation to use employee data.
+- **Staff**: the business's exports always show `* STAFF *` (confirmed), which is treated as "no operator"; other values
+  (e.g. `Admin`) are kept as the operator reference. Staff-based rules (H, G, O) therefore stay off; rule **Q** groups
+  deletions by register instead, and the register's camera shows what happened. (The *exports name individual staff*
+  option exists for other Lightspeed setups and needs authorisation to use employee data.)
 - **Customer data is not stored**: `CustomerName` is replaced by `[customer removed]` unless it is a delivery platform
   (Uber Eats, DoorDash, Menulog, Deliveroo …), and `Notes` by `[removed]`, before the raw row, the stored copy of the file
   or the preview are saved. The business's own export files are never modified.
 - **Capabilities**: completed sales, refunds and deleted orders. Not in these reports: payment methods, line items, item
   voids, discounts, manager authorisation, drawer events, cash counts. Rules A (deleted *cash* order), C, D, F, G, I, L, M and N stay
-  unavailable. Rule **P (Deleted order, ≥ $10.00 by default)** covers deleted orders without a payment method; E and J cover
-  refunds; K covers trading hours.
+  unavailable. Rule **P (Deleted order, ≥ $10.00 by default)** covers deleted orders without a payment method; rule **Q (Repeated
+  deletions on a register, 3 within 60 minutes)** catches bursts; E and J cover refunds; K covers trading hours.
 - **Daily routine**: export both reports for the previous day and upload them, or schedule the reports and save the
   attachments into the watched folder. Re-importing overlapping days never duplicates records.
-- Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures.
+- Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures; the four deletions on POS 3 within 20 seconds raised one rule Q exception.
   The test suite uses synthetic rows in the same layout (`tests/test_lightspeed.py`, `frontend/e2e/lightspeed.js`).
 
 ## Simulator

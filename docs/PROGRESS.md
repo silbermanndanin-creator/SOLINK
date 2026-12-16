@@ -16,8 +16,10 @@ merged in PRs #1–#3.
   rules and retention types to existing organisations (they were previously only added when an organisation was created).
 - Tests: `test_lightspeed.py` (7, synthetic rows), `e2e/lightspeed.js`. The real exports for one day (449 sales,
   5 deleted orders) imported with 0 failures in a throwaway test organisation; they are not stored in the repository.
-- Open questions for the business: whether real exports name staff (the sample had `* STAFF *`), Coogee's trading
-  hours, whether the scheduled Insights emails attach CSVs (to automate the folder drop).
+- Built-in rule **Q_REPEATED_DELETIONS_REGISTER** (3 deletions/voids on one register within 60 minutes): the exports
+  always show `* STAFF *` (confirmed by the business), so bursts are grouped by register instead of staff.
+- Open questions for the business: Coogee's trading hours, whether the scheduled Insights emails attach CSVs (to
+  automate the folder drop).
 
 ### Phase 4 — implemented and tested
 - **Opt-in per camera** (`/api/analytics`, Video Analytics page): off by default; enabling needs `analytics.manage` and an
@@ -211,7 +213,7 @@ merged in PRs #1–#3.
 - RESEARCH.md could not read the reference product's site, ONVIF or ONNX Runtime (network policy). Those sections are assumptions.
 
 ## Pending real-world information
-- POS: Lightspeed Restaurant O-Series (report exports, done). Still open: whether exports name staff, and whether scheduled
+- POS: Lightspeed Restaurant O-Series (report exports, done; staff are never named). Still open: whether scheduled
   report emails carry CSV attachments
 - Cameras: Hikvision (RTSP `/Streaming/Channels/<n>01`); models, NVR, codecs (set H.264) and network still to confirm
 - Camera/NVR make, model, RTSP paths, codecs; network layout

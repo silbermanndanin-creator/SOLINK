@@ -61,7 +61,7 @@ browser console error or API response ≥ 400.
 
 ## Lightspeed O-Series import (2026-12-16)
 
-- Backend without a relay: **74 passed**, 11 skipped. `e2e/lightspeed.js` and `e2e/smoke.js` passed.
+- Backend without a relay: **75 passed**, 11 skipped (with rule Q). `e2e/lightspeed.js` and `e2e/smoke.js` passed.
 - One real trading day of the business's exports imported in a throwaway test organisation: 449 + 5 rows, 0 failures.
 
 ```bash
@@ -101,7 +101,7 @@ cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/lightspeed.js /tmp/sv-
 | File | Covers |
 |---|---|
 | `test_money_time.py` | Cent parsing (floats and sub-cent rejected), GST half-up, AUD formatting, Sydney DST start gap (rejected) and end overlap (flagged), AU date formats, 23/25-hour local days |
-| `test_lightspeed.py` | Lightspeed O-Series preset: claimed capabilities, Sales Feed sales and linked refunds (cents, UTC, terminal of the refund, tip in total), idempotent re-import, Deleted Orders → created + deleted with rule P (≥ $10), customer names never stored (raw rows, stored copies, preview), wrong file rejected, bad rows reported, folder import, built-in rules added to existing organisations on upgrade |
+| `test_lightspeed.py` | Lightspeed O-Series preset: claimed capabilities, Sales Feed sales and linked refunds (cents, UTC, terminal of the refund, tip in total), idempotent re-import, Deleted Orders → created + deleted with rule P (≥ $10), customer names never stored (raw rows, stored copies, preview), wrong file rejected, bad rows reported, folder import, built-in rules added to existing organisations on upgrade, repeated deletions grouped by register (rule Q) |
 | `test_pos_import.py` | Import, idempotent re-import, deletion event preserved, append-only trigger, deleted cash order → exception, separate time fields, bad rows reported (never fabricated), final-only warning + rule gating, DST ambiguity flag, CSV preview mapping |
 | `test_rules_and_review.py` | Exception dedupe on re-evaluation, aggregate rules fire once per window, trading hours, custom rule creation + strict validation (422), review workflow permissions and notes, normalised rates |
 | `test_investigations.py` | AT8 (case with a transaction, exception and clip; exception moves to under investigation; assignee notified), evidence must match the case's location and the user's scope, notes append-only (DB trigger), findings need authority + summary and reopening needs a reason, retention holds follow open cases and are released on close, package contents and per-file SHA-256 (tampered clip → 409), share links (passcode, failures auto-revoke, download limit, expiry, revoke, token redacted from logs, unredacted acknowledgement), redacted derivative (audio removed, original unchanged, redacted-only package), demo cases visible, comparison report scoped with case losses separate |

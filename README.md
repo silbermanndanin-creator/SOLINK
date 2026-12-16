@@ -14,7 +14,7 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemen
 | Area | Implemented |
 |---|---|
 | POS ingestion | Vendor-neutral canonical event model; Lightspeed Restaurant O-Series report exports (Sales Feed, Deleted Orders) without column mapping; CSV upload with a 4-step mapping wizard; watched-folder imports; signed webhooks; generic REST pull; read-only SQL pull; append-only event log; dedupe; retry-safe jobs; final-only export warning |
-| Exceptions | 16 built-in rules (A–P), JSON rule builder with dry-run, explainable 0–100 review-priority score, data-completeness indicator, capability gating, dedupe and cooldowns |
+| Exceptions | 17 built-in rules (A–Q), JSON rule builder with dry-run, explainable 0–100 review-priority score, data-completeness indicator, capability gating, dedupe and cooldowns |
 | Review | Six review statuses, mandatory notes, adverse findings restricted to authorised reviewers, append-only review history |
 | Video | MediaMTX relay (internal only): RTSP cameras, audio stripped by default, continuous fMP4 recording, live HLS grid, playback timeline with gaps and exception markers, MP4 clip export (stream copy) with a SHA-256 evidence manifest, camera health monitoring with offline alerts. Browsers get video only through the API with short-lived per-camera tokens; viewing and exports are audited |
 | Investigations | Cases linking transactions, exceptions and clips; append-only notes; assignment; findings (adverse ones restricted to authorised reviewers); automatic retention holds; chain of custody |
