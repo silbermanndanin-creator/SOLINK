@@ -142,15 +142,34 @@ Within about a minute the camera should show **online**, and **Live** should pla
 - **Lightspeed.** Add the Lightspeed O-Series source under **Integrations** ([POS_INTEGRATION.md](POS_INTEGRATION.md)).
   Do this before mapping registers.
 
-## 5a. Lightspeed reports by email (automatic)
+## 5a. Lightspeed reports with one click a day (Downloads folder)
+
+The Back Office **Sales Feed** page only downloads (no schedule). StoreVision can watch the PC's **Downloads** folder
+and import just the Lightspeed reports from it, so the daily job is one click on the download icon.
+
+1. Add this line to `.env` in the StoreVision folder (your Windows user name in the path), then run
+   `docker compose up -d`:
+   ```
+   SV_IMPORT_FOLDER=C:/Users/marks/Downloads
+   ```
+   StoreVision gets **read-only** access to that folder and only ever reads files named like the Lightspeed reports.
+2. **Integrations → Add POS source**: Source format *Lightspeed Restaurant O-Series*, Type *folder (scheduled
+   pick-up)*, Default location Coogee. Leave *Folder path* as `/pos-drop` and *File names* empty (it uses
+   `sales_feed*.csv, list_of_all_deleted_orders*.csv`). Create, then **Test connection**: it lists how many report files
+   it can see.
+3. **Every day after closing:** Back Office → Reports → **Sales Feed** (today) → cloud icon; and the **deleted orders**
+   report → download. Within 5 minutes the import history shows both files. Downloading the same report twice never
+   imports anything twice; report files already in Downloads are imported on the first check.
+
+## 5b. Lightspeed reports by email (fully automatic, if Lightspeed can schedule them)
 
 1. **A mailbox for the reports.** Create a new Gmail account used only for this (e.g. `coogee.reports@…`). Turn on
    2-Step Verification, then create an **app password** (Google Account → Security → App passwords). Keep it for step 3.
-2. **Schedule the reports in Lightspeed.** In Insights / Back Office, open **Sales Feed**, choose **Schedule**, send it by
+2. **Schedule the reports in Lightspeed.** In Insights, open the report, choose **Schedule**, send it by
    **email** to the new address as **CSV**, with all results, for **today**, daily at 10:30 pm (after closing). Do the
    same for **List of all deleted orders**. For sales to arrive during the day too, add an hourly schedule while open;
-   repeats are never imported twice. The exact menu names are Lightspeed's; ask their support if scheduling to email
-   as CSV is not offered on your plan.
+   repeats are never imported twice. At Coogee the Back Office Sales Feed page has no schedule (download only); the
+   deleted orders report looks like an Insights report and may be schedulable. Use 5a for anything that is not.
 3. **In StoreVision:** **Integrations → Add POS source**: Source format *Lightspeed Restaurant O-Series*, Type
    *email*, Mail server `imap.gmail.com`, Port `993`, Security *TLS*, username = the new Gmail address, Only mail from
    `lightspeed` (or the sender address the report emails show). Create, then **Set mailbox password** and paste the app

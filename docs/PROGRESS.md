@@ -8,6 +8,15 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Lightspeed one-click import from the Downloads folder — implemented and tested
+- At the store, the Back Office **Sales Feed** page only downloads (no schedule or email option). Folder sources now take
+  comma-separated file name patterns, so the PC's Downloads folder can be watched (`SV_IMPORT_FOLDER`, read-only) for
+  just `sales_feed*.csv, list_of_all_deleted_orders*.csv` (the UI's default with the Lightspeed preset); other files are
+  never read or copied. Files over 50 MB are skipped; patterns with folders are refused. Tested in
+  `test_lightspeed.py::test_watched_downloads_folder_imports_only_lightspeed_files`.
+- Still to check at the store: whether the deleted orders report (Insights naming) can be scheduled by email (then the
+  email source covers it).
+
 ### Lightspeed reports by email (automatic import) — implemented and tested
 - New POS source type **email**: StoreVision checks a dedicated mailbox over IMAP (TLS, certificates verified) every
   5 minutes and imports CSV attachments (also inside `.zip`) through the same pipeline as folder drops. Read-only

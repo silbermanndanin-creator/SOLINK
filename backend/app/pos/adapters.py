@@ -100,17 +100,32 @@ class FolderAdapter(PosAdapter):
     def folder(self) -> Path:
         return Path(self.config.get("folder_path", ""))
 
+    def patterns(self) -> list[str]:
+        """File name patterns, comma-separated (e.g. "sales_feed*.csv, list_of_all_deleted_orders*.csv"), so a shared
+        folder such as Downloads can be watched without touching other files. Names only: no sub-folders."""
+        return [x.strip() for x in str(self.config.get("pattern") or "*.csv").split(",") if x.strip()] or ["*.csv"]
+
+    def _matches(self) -> list[Path]:
+        found: dict[str, Path] = {}
+        for pat in self.patterns():
+            for f in self.folder().glob(pat):
+                if f.is_file():
+                    found[f.name] = f
+        return [found[k] for k in sorted(found)]
+
     def test_connection(self) -> ConnectionTest:
         p = self.folder()
         if not str(p) or not p.is_dir():
             return ConnectionTest(False, f"folder not found: {p}")
-        return ConnectionTest(True, f"{len(list(p.glob(self.config.get('pattern', '*.csv'))))} matching file(s)")
+        return ConnectionTest(True, f"{len(self._matches())} matching file(s)")
 
     def candidate_files(self) -> list[tuple[Path, str]]:
         out = []
-        for f in sorted(self.folder().glob(self.config.get("pattern", "*.csv"))):
-            if f.is_file():
-                out.append((f, hashlib.sha256(f.read_bytes()).hexdigest()))
+        for f in self._matches():
+            if f.stat().st_size > MAX_CSV_BYTES:
+                log.warning("skipping %s: larger than 50 MB", f.name)
+                continue
+            out.append((f, hashlib.sha256(f.read_bytes()).hexdigest()))
         return out
 
     def fetch_rows(self, *, since=None):

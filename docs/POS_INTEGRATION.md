@@ -10,7 +10,7 @@ real exports or documented interfaces the owner is authorised to use.
 | Kind | How data arrives | Config keys |
 |---|---|---|
 | `csv` | Manual upload through the 4-step wizard | `mapping` |
-| `folder` | Scheduled scan of a read-only folder (e.g. nightly export dropped by back-office software) | `folder_path`, `pattern` (default `*.csv`), `mapping` |
+| `folder` | Scheduled scan of a read-only folder (e.g. nightly export dropped by back-office software, or the PC's Downloads folder) | `folder_path`, `pattern` (comma-separated file name patterns, default `*.csv`; Lightspeed preset in the UI: `sales_feed*.csv, list_of_all_deleted_orders*.csv`), `mapping` |
 | `email` | Scheduled scan (every 5 min) of a dedicated mailbox over IMAP for CSV report attachments (also inside `.zip`), e.g. back-office scheduled report emails | `imap_host`, `imap_port` (993), `imap_security` (`ssl`/`starttls`), `imap_username`, `mailbox` (`INBOX`), `from_filter`, `lookback_days` (3), `mapping`; password encrypted |
 | `webhook` | POS or middleware POSTs signed JSON to StoreVision | `mapping`; secret generated in the UI and shown once |
 | `rest` | StoreVision polls a JSON HTTP API (generic pagination) | `base_url`, `path`, `records_path`, `since_param`, `cursor_param`, `next_cursor_path`, `max_pages`, `auth_header`, `auth_prefix`; secret encrypted |
@@ -136,7 +136,10 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
 - **Automatic (recommended)**: schedule both reports in Lightspeed Insights to be emailed as CSV to a mailbox used only
   for them, and add the source with type **email** (see *Email inbox sources* below). Re-importing overlapping days never
   duplicates records, so the schedules can overlap (e.g. "today", every hour while trading, plus once after closing).
-- **Manual**: export both reports and upload them, or save them into the watched folder (type `folder`).
+- **One click a day**: watch the PC's Downloads folder (type `folder`, file names `sales_feed*.csv,
+  list_of_all_deleted_orders*.csv`) and download both reports after closing. The Back Office Sales Feed page has no
+  schedule (download only), confirmed at the store.
+- **Manual**: export both reports and upload them.
 - Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures; the four deletions on POS 3 within 20 seconds raised one rule Q exception.
   The test suite uses synthetic rows in the same layout (`tests/test_lightspeed.py`, `frontend/e2e/lightspeed.js`).
 
