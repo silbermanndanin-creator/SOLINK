@@ -8,6 +8,18 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Recording schedule and storage guard — implemented and tested
+- Per-camera **Record: always / trading hours only** (`cameras.record_schedule`, migration 0007): uses the location's
+  trading hours ± `SV_RECORD_TRADING_MARGIN_MINUTES` (30). Live view stays on and health reports *paused*, not
+  *degraded*. A location without trading hours records always.
+- **Storage guard** in media maintenance (`enforce_storage`): oldest unheld, complete segments are deleted when footage
+  exceeds `SV_RECORDING_MAX_GB` or free space drops below `SV_RECORDING_MIN_FREE_GB`. Each run is audit-logged and sends
+  daily-deduplicated notifications, plus a *storage full* alert when only held footage is left.
+  `GET /api/media/storage` feeds the *Settings → Recording storage* card.
+- Business context: the store PC has about 315 GB free. The guide recommends `SV_RECORDING_MAX_GB=200`, sub streams,
+  trading-hours recording and 7-day video retention.
+- Trading-hours input is now strict (`HH:MM` 00:00–23:59 or `24:00`) in the API and `create-org --hours`.
+
 ### Store PC deployment and Hikvision link (after Lightspeed) — tested on Linux, not yet on the store PC
 - The Compose stack was run for the first time (Linux, Docker 29). Bugs fixed: the worker crashed because an unpinned
   kombu 5.7 needs redis-py ≥ 6.1 (`kombu==5.4.2` now pinned); worker/beat inherited the API's HTTP health check (worker

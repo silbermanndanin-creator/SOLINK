@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     share_link_max_hours: int = 168
     public_base_url: str = ""
     record_segment_seconds: int = 300
+    # Recording storage guard (checked every maintenance run). When recordings exceed recording_max_gb, or free space
+    # on the recordings disk drops below recording_min_free_gb, the oldest footage not on a retention hold is deleted
+    # first. 0 disables the size cap. On Docker Desktop the free-space figure is that of Docker's virtual disk, not the
+    # Windows drive, so set the size cap there.
+    recording_max_gb: float = 0
+    recording_min_free_gb: float = 10
+    # Cameras set to record during trading hours start this many minutes before opening and stop this many after closing.
+    record_trading_margin_minutes: int = 30
     # On-premises video analytics (Phase 4). Models are fetched by scripts/fetch-models.sh (pinned SHA-256).
     models_dir: Path = Path("./data/models")
     analytics_detector: str = "yolox_tiny"       # yolox_nano | yolox_tiny | yolox_s (Apache-2.0)

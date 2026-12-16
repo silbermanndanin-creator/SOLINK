@@ -8,20 +8,22 @@ from __future__ import annotations
 import logging
 import re
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import decrypt_secret
 from app.core.timeutil import utcnow
-from app.models import Camera, CameraHealthEvent, CameraStream, VideoSegment
+from app.models import Camera, CameraHealthEvent, CameraStream, Location, VideoSegment
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +138,43 @@ def source_url(db: Session, cam: Camera) -> str | None:
 
 
 _REPUBLISH = "rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH"
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _at(day: date, hhmm: str, tz: ZoneInfo) -> datetime:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return datetime.combine(day + timedelta(days=h // 24), time(h % 24, m), tz)
+
+
+def within_trading_hours(trading_hours: dict | None, tz_name: str, now: datetime, margin_minutes: int = 0) -> bool | None:
+    """Whether ``now`` falls inside the trading hours widened by the margin. None when no hours are set."""
+    if not trading_hours:
+        return None
+    tz = ZoneInfo(tz_name)
+    local = now.astimezone(tz)
+    margin = timedelta(minutes=margin_minutes)
+    for back in (1, 0):  # yesterday's spans can run past midnight
+        day = local.date() - timedelta(days=back)
+        for start, end in trading_hours.get(_WEEKDAYS[day.weekday()], []):
+            a = _at(day, start, tz)
+            b = _at(day, end, tz)
+            if b <= a:
+                b = _at(day + timedelta(days=1), end, tz)
+            if a - margin <= local < b + margin:
+                return True
+    return False
+
+
+def recording_now(db: Session, cam: Camera, now: datetime | None = None) -> bool:
+    """Whether the camera should be recording at this moment (its switch plus its schedule)."""
+    if not cam.recording_enabled:
+        return False
+    if cam.record_schedule != "trading_hours":
+        return True
+    loc = db.get(Location, cam.location_id)
+    inside = within_trading_hours(loc.trading_hours if loc else None, loc.timezone if loc else "Australia/Sydney",
+                                  now or utcnow(), get_settings().record_trading_margin_minutes)
+    return True if inside is None else inside  # no trading hours set: never silently stop recording
 
 
 def desired_conf(db: Session, cam: Camera) -> dict | None:
@@ -144,7 +183,7 @@ def desired_conf(db: Session, cam: Camera) -> dict | None:
         return None
     s = get_settings()
     # recordDeleteAfter stays 0 (from the relay config): deletion is done by StoreVision retention, which respects holds.
-    conf: dict = {"record": bool(cam.recording_enabled), "recordSegmentDuration": f"{s.record_segment_seconds}s"}
+    conf: dict = {"record": recording_now(db, cam), "recordSegmentDuration": f"{s.record_segment_seconds}s"}
     if cam.source_type == "simulated":
         # Synthetic test pattern generated inside the relay container. Used only by demo/test cameras.
         conf.update(source="publisher", runOnInitRestart=True, runOnInit=(
@@ -365,7 +404,8 @@ def check_health(db: Session, client: RelayClient | None = None) -> list[HealthR
             status, reason = "offline", "No video received from the camera"
         else:
             last = _latest_write(db, cam)
-            stale = cam.recording_enabled and (last is None or (now - last).total_seconds() > s.camera_offline_after_seconds)
+            recording = recording_now(db, cam, now)
+            stale = recording and (last is None or (now - last).total_seconds() > s.camera_offline_after_seconds)
             # allow a fresh stream time to write its first segment
             online_since = p.get("onlineTime") or p.get("readyTime")
             young = False
@@ -378,7 +418,9 @@ def check_health(db: Session, client: RelayClient | None = None) -> list[HealthR
             if stale and not young:
                 status, reason = "degraded", "Video received but recording is not being written"
             else:
-                status, reason = "online", "Receiving video" + (" and recording" if cam.recording_enabled else "")
+                status, reason = "online", "Receiving video" + (
+                    " and recording" if recording else
+                    " (recording paused outside trading hours)" if cam.recording_enabled else "")
             cam.last_seen_at = now
         if status != cam.status:
             prev = cam.status
@@ -397,8 +439,99 @@ def check_health(db: Session, client: RelayClient | None = None) -> list[HealthR
     return results
 
 
+# ---------------------------------------------------------------------------------------------- storage guard
+GB = 1024 ** 3
+
+
+def storage_status(db: Session, recordings_dir: Path | None = None) -> dict:
+    """Recording storage on this host: indexed footage, the size cap, and free space on the recordings disk."""
+    s = get_settings()
+    root = recordings_dir or s.recordings_dir
+    used = int(db.scalar(select(func.coalesce(func.sum(VideoSegment.size_bytes), 0))) or 0)
+    held = int(db.scalar(select(func.coalesce(func.sum(VideoSegment.size_bytes), 0))
+                         .where(VideoSegment.retention_hold.is_(True))) or 0)
+    oldest = db.scalar(select(func.min(VideoSegment.start_at)))
+    try:
+        du = shutil.disk_usage(root)
+        free, total = du.free, du.total
+    except OSError:
+        free = total = None
+    return {"used_bytes": used, "held_bytes": held, "max_bytes": int(s.recording_max_gb * GB) or None,
+            "min_free_bytes": int(s.recording_min_free_gb * GB), "free_bytes": free, "disk_bytes": total,
+            "oldest_recording": oldest}
+
+
+def enforce_storage(db: Session, recordings_dir: Path | None = None, *, batch: int = 200) -> dict:
+    """Delete the oldest recordings (never those on a retention hold, never a segment still being written) until
+    footage is under the size cap and the recordings disk has the minimum free space."""
+    from app.services.audit import audit
+    from app.services.notifications import notify_location
+
+    st = storage_status(db, recordings_dir)
+    need = 0
+    if st["max_bytes"]:
+        need = max(need, st["used_bytes"] - st["max_bytes"])
+    if st["free_bytes"] is not None:
+        need = max(need, st["min_free_bytes"] - st["free_bytes"])
+    out = {"needed_bytes": max(need, 0), "deleted": 0, "freed_bytes": 0, "short_bytes": 0}
+    if need <= 0:
+        return out
+    freed, per_org, failed = 0, {}, set()
+    while freed < need:
+        q = select(VideoSegment).where(VideoSegment.retention_hold.is_(False), VideoSegment.complete.is_(True))
+        if failed:
+            q = q.where(VideoSegment.id.notin_(failed))
+        segs = list(db.scalars(q.order_by(VideoSegment.start_at, VideoSegment.id).limit(batch)))
+        if not segs:
+            break
+        for seg in segs:
+            if freed >= need:
+                break
+            try:
+                Path(seg.file_path).unlink(missing_ok=True)
+            except OSError:
+                log.warning("could not delete segment file %s", seg.id)
+                failed.add(seg.id)
+                continue
+            freed += seg.size_bytes or 0
+            org = per_org.setdefault(seg.organisation_id, {"segments": 0, "bytes": 0, "cameras": set(), "until": None})
+            org["segments"] += 1
+            org["bytes"] += seg.size_bytes or 0
+            org["cameras"].add(seg.camera_id)
+            org["until"] = seg.end_at
+            db.delete(seg)
+            out["deleted"] += 1
+        db.flush()
+    out["freed_bytes"] = freed
+    out["short_bytes"] = max(need - freed, 0)
+    now = utcnow()
+    day = now.date().isoformat()
+    for org_id, d in per_org.items():
+        audit(db, action="recordings.pruned_for_space", org_id=org_id, entity_type="video_segment",
+              details={"segments": d["segments"], "bytes": d["bytes"], "deleted_up_to": d["until"].isoformat()})
+        for loc_id in set(db.scalars(select(Camera.location_id).where(Camera.id.in_(d["cameras"])))):
+            notify_location(db, org_id=org_id, location_id=loc_id, kind="camera", severity="low",
+                            title="Oldest recordings deleted to free disk space",
+                            body="Recording storage reached its limit, so the oldest footage (not footage held for a "
+                                 "case) was deleted before its retention period. Lower video retention or record less "
+                                 "to avoid this.", link="/settings", permission="settings.manage",
+                            dedupe_key=f"storage-pruned:{org_id}:{loc_id}:{day}")
+    if out["short_bytes"]:
+        log.warning("recording storage still over its limit by %d bytes: only held or open segments remain",
+                    out["short_bytes"])
+        for cam in db.scalars(select(Camera).where(Camera.recording_enabled.is_(True))):
+            notify_location(db, org_id=cam.organisation_id, location_id=cam.location_id, kind="camera", severity="high",
+                            title="Recording storage full",
+                            body="Recording storage is over its limit and only footage held for cases (or still being "
+                                 "written) remains. Free disk space, raise the limit or release holds.",
+                            link="/settings", permission="settings.manage",
+                            dedupe_key=f"storage-full:{cam.organisation_id}:{cam.location_id}:{day}")
+    db.commit()
+    return out
+
+
 def run_maintenance(db: Session) -> dict:
-    """Periodic job: reconcile relay paths, index recordings, update health."""
+    """Periodic job: reconcile relay paths, index recordings, update health, keep recordings within storage limits."""
     if not get_settings().media_enabled:
         return {"enabled": False}
     out: dict = {"enabled": True}
@@ -408,4 +541,5 @@ def run_maintenance(db: Session) -> dict:
         out["reconcile"] = {"error": str(exc)}
     out["index"] = index_segments(db)
     out["health"] = {r.camera_id: r.status for r in check_health(db)}
+    out["storage"] = enforce_storage(db)
     return out

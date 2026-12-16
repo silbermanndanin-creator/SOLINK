@@ -11,7 +11,8 @@ from app.models.base import created_at_col, org_fk, pk, tstz
 
 class Camera(Base):
     __tablename__ = "cameras"
-    __table_args__ = (UniqueConstraint("location_id", "name", name="uq_camera_location_name"),)
+    __table_args__ = (UniqueConstraint("location_id", "name", name="uq_camera_location_name"),
+                      CheckConstraint("record_schedule in ('always','trading_hours')", name="ck_camera_record_schedule"))
     id: Mapped[int] = pk()
     organisation_id: Mapped[int] = org_fk()
     location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -27,6 +28,8 @@ class Camera(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")  # online|offline|unknown
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     recording_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # always | trading_hours (the location's trading hours plus a margin; always when the location has none set)
+    record_schedule: Mapped[str] = mapped_column(String(20), nullable=False, default="always", server_default="always")
     audio_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # off by default (compliance)
     # On-premises video analytics (Phase 4): off by default; enabling records who acknowledged the privacy conditions.
     analytics_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

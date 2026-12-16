@@ -55,7 +55,7 @@ class LocationIn(BaseModel):
             if day not in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"):
                 raise ValueError(f"bad day {day}")
             for s in spans:
-                if len(s) != 2 or not all(re.fullmatch(r"\d{2}:\d{2}", x) for x in s):
+                if len(s) != 2 or not all(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d|24:00", x) for x in s):
                     raise ValueError("spans must be [\"HH:MM\",\"HH:MM\"]")
         return v
 
@@ -230,7 +230,8 @@ def cam_out(db: Session, c: Camera, *, show_urls: bool = False) -> dict:
     streams = list(db.scalars(select(CameraStream).where(CameraStream.camera_id == c.id)))
     return {"id": c.id, "location_id": c.location_id, "name": c.name, "description": c.description, "area": c.area,
             "manufacturer": c.manufacturer, "model": c.model, "source_type": c.source_type, "status": c.status,
-            "enabled": c.enabled, "recording_enabled": c.recording_enabled, "audio_enabled": c.audio_enabled,
+            "enabled": c.enabled, "recording_enabled": c.recording_enabled,
+            "record_schedule": c.record_schedule, "audio_enabled": c.audio_enabled,
             "last_seen_at": iso(c.last_seen_at), "is_demo": c.is_demo, "has_credentials": bool(c.username_enc),
             # Stream URLs never include credentials, and are shown only to users who manage cameras.
             "streams": [{"kind": s.kind, "url": decrypt_secret(s.url_enc) if show_urls else None, "codec": s.codec,
@@ -267,6 +268,7 @@ class CameraIn(BaseModel):
     username: str | None = None
     password: str | None = None
     recording_enabled: bool = True
+    record_schedule: str = Field(default="always", pattern="^(always|trading_hours)$")
     streams: list[StreamIn] = Field(default_factory=list)
 
 
@@ -281,7 +283,7 @@ def create_camera(body: CameraIn, scope: Scope = Depends(require("cameras.manage
     c = Camera(organisation_id=scope.org_id, location_id=body.location_id, name=body.name, description=body.description,
                area=body.area, manufacturer=body.manufacturer, model=body.model, source_type=body.source_type,
                onvif_host=body.onvif_host, username_enc=encrypt_secret(user), password_enc=encrypt_secret(pwd),
-               recording_enabled=body.recording_enabled, status="unknown")
+               recording_enabled=body.recording_enabled, record_schedule=body.record_schedule, status="unknown")
     db.add(c)
     db.flush()
     for s in body.streams:
@@ -312,6 +314,7 @@ class CameraPatch(BaseModel):
     description: str | None = None
     enabled: bool | None = None
     recording_enabled: bool | None = None
+    record_schedule: str | None = Field(default=None, pattern="^(always|trading_hours)$")
     audio_enabled: bool | None = None
     # Required to turn audio on: recording conversations can be unlawful (e.g. NSW Surveillance Devices Act 2007).
     audio_legal_acknowledgement: bool = False

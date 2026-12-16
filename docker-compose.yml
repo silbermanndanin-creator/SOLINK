@@ -28,6 +28,11 @@ x-api-env: &api-env
   SV_MEDIA_RELAY_PLAYBACK_URL: http://mediamtx:9996
   SV_MEDIA_RELAY_PASSWORD: ${SV_MEDIA_RELAY_PASSWORD:?set SV_MEDIA_RELAY_PASSWORD}
   SV_RECORDINGS_DIR: /recordings
+  # Storage guard: oldest footage (never footage on a retention hold) is deleted first when recordings exceed
+  # SV_RECORDING_MAX_GB or the recordings disk has less than SV_RECORDING_MIN_FREE_GB free. 0 = no size cap.
+  SV_RECORDING_MAX_GB: ${SV_RECORDING_MAX_GB:-0}
+  SV_RECORDING_MIN_FREE_GB: ${SV_RECORDING_MIN_FREE_GB:-10}
+  SV_RECORD_TRADING_MARGIN_MINUTES: ${SV_RECORD_TRADING_MARGIN_MINUTES:-30}
   # On-premises analytics (opt-in per camera). Models are baked into the image at build time.
   SV_ANALYTICS_DETECTOR: ${SV_ANALYTICS_DETECTOR:-yolox_tiny}
   SV_ANALYTICS_SAMPLE_FPS: ${SV_ANALYTICS_SAMPLE_FPS:-2}

@@ -10,11 +10,27 @@ from app.core.logging import configure_logging
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
+def ask_new_password(prompt=getpass.getpass, attempts: int = 3) -> str:
+    """Ask for a new owner password twice; nothing is shown while typing. Re-asks instead of failing on a typo."""
+    from app.core.security import MIN_PASSWORD_LENGTH
+    for _ in range(attempts):
+        pw = prompt(f"Choose a password for the StoreVision owner login (at least {MIN_PASSWORD_LENGTH} characters, "
+                    "nothing is shown while you type): ")
+        if len(pw) < MIN_PASSWORD_LENGTH:
+            print(f"That password has {len(pw)} characters; it needs at least {MIN_PASSWORD_LENGTH}. Try again.")
+            continue
+        if prompt("Type the same password again: ") != pw:
+            print("The two passwords did not match. Try again.")
+            continue
+        return pw
+    raise SystemExit("No password set; nothing was created. Run the command again.")
+
+
 def daily_hours(spec: str) -> dict:
     """'08:30-22:00' -> the same span every day, in the location's trading_hours format."""
     import re
     m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]|24):([0-5]\d)", spec.strip())
-    if not m:
+    if not m or (m[3] == "24" and m[4] != "00"):
         raise SystemExit(f"--hours must look like 08:30-22:00, got {spec!r}")
     start, end = f"{m[1]}:{m[2]}", f"{m[3]}:{m[4]}"
     return {d: [[start, end]] for d in WEEKDAYS}
@@ -36,6 +52,8 @@ def main(argv=None) -> int:
     o.add_argument("--location-name", required=True)
     o.add_argument("--hours", default=None, metavar="HH:MM-HH:MM",
                    help="same trading hours every day, e.g. 08:30-22:00 (enables the outside-trading-hours rule)")
+    rp = sub.add_parser("reset-password", help="set a new password for a user (asks twice, clears lockout)")
+    rp.add_argument("--email", required=True)
     sub.add_parser("enforce-retention")
     m = sub.add_parser("media-maintenance", help="sync camera paths to the relay, index recordings, check health")
     m.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
@@ -57,13 +75,28 @@ def main(argv=None) -> int:
     elif a.cmd == "create-org":
         from app.seed.bootstrap import add_location, create_organisation
         hours = daily_hours(a.hours) if a.hours else None
-        pw = getpass.getpass("Owner password (min 12 chars): ")
+        pw = ask_new_password()
         with SessionLocal() as db:
             org, user = create_organisation(db, name=a.name, slug=a.slug, admin_email=a.email, admin_password=pw,
                                             admin_name=a.admin_name)
             add_location(db, org, a.location_code, a.location_name, trading_hours=hours)
             db.commit()
             print(f"created organisation {org.id} and owner {user.email}")
+    elif a.cmd == "reset-password":
+        from sqlalchemy import func, select
+
+        from app.core.security import hash_password
+        from app.models import User
+        with SessionLocal() as db:
+            u = db.scalar(select(User).where(func.lower(User.email) == a.email.strip().lower()))
+            if u is None:
+                raise SystemExit(f"no user with email {a.email}")
+            u.password_hash = hash_password(ask_new_password())
+            u.failed_logins, u.locked_until = 0, None
+            from app.services.audit import audit
+            audit(db, action="user.password_reset_cli", org_id=u.organisation_id, entity_type="user", entity_id=u.id)
+            db.commit()
+            print(f"password reset for {u.email}")
     elif a.cmd == "enforce-retention":
         from app.services.retention import enforce_all
         with SessionLocal() as db:

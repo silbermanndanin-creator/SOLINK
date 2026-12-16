@@ -3677,6 +3677,26 @@
     }
    }
   },
+  "/api/media/storage": {
+   "get": {
+    "tags": [
+     "video"
+    ],
+    "summary": "Storage",
+    "description": "Recording storage on this server: footage size, cap, free space and roughly how many days fit.",
+    "operationId": "storage_api_media_storage_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/media/cameras/{cid}/session": {
    "post": {
     "tags": [
@@ -5947,6 +5967,12 @@
       "title": "Recording Enabled",
       "default": true
      },
+     "record_schedule": {
+      "type": "string",
+      "pattern": "^(always|trading_hours)$",
+      "title": "Record Schedule",
+      "default": "always"
+     },
      "streams": {
       "items": {
        "$ref": "#/components/schemas/StreamIn"
@@ -6020,6 +6046,18 @@
        }
       ],
       "title": "Recording Enabled"
+     },
+     "record_schedule": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^(always|trading_hours)$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Record Schedule"
      },
      "audio_enabled": {
       "anyOf": [

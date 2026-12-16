@@ -28,7 +28,7 @@ from app.core.db import get_db
 from app.core.security import issue_media_token, verify_media_token
 from app.core.timeutil import format_au, utcnow
 from app.models import (Camera, ExceptionEvent, Location, Register, RetentionPolicy, SavedClip, Transaction,
-                        TransactionEvent, User)
+                        TransactionEvent, User, VideoSegment)
 from app.services import media as media_svc
 from app.services.audit import audit
 from app.services.playback import coverage
@@ -62,6 +62,29 @@ def media_status(scope: Scope = Depends(require("cameras.view"))):
     s = get_settings()
     return {"enabled": s.media_enabled, "token_ttl_seconds": s.media_token_ttl_seconds,
             "max_clip_seconds": s.max_clip_seconds}
+
+
+@router.get("/storage")
+def storage(scope: Scope = Depends(require("settings.manage")), db: Session = Depends(get_db)):
+    """Recording storage on this server: footage size, cap, free space and roughly how many days fit."""
+    from sqlalchemy import func
+    s = get_settings()
+    st = media_svc.storage_status(db)
+    day_ago = utcnow() - timedelta(days=1)
+    last_day = int(db.scalar(select(func.coalesce(func.sum(VideoSegment.size_bytes), 0))
+                             .where(VideoSegment.start_at >= day_ago)) or 0)
+    org_used = int(db.scalar(select(func.coalesce(func.sum(VideoSegment.size_bytes), 0))
+                             .where(VideoSegment.organisation_id == scope.org_id)) or 0)
+    limits = [st["max_bytes"]] if st["max_bytes"] else []
+    if st["free_bytes"] is not None:  # whichever runs out first: the cap or the disk
+        limits.append(max(st["free_bytes"] + st["used_bytes"] - st["min_free_bytes"], 0))
+    budget = min(limits) if limits else None
+    return {"enabled": s.media_enabled, "used_bytes": st["used_bytes"], "organisation_used_bytes": org_used,
+            "held_bytes": st["held_bytes"], "max_bytes": st["max_bytes"], "min_free_bytes": st["min_free_bytes"],
+            "free_bytes": st["free_bytes"], "disk_bytes": st["disk_bytes"], "oldest_recording": iso(st["oldest_recording"]),
+            "last_24h_bytes": last_day,
+            "estimated_days": round(budget / last_day, 1) if budget and last_day else None,
+            "trading_margin_minutes": s.record_trading_margin_minutes}
 
 
 # ------------------------------------------------------------------------------------------------ sessions
