@@ -130,7 +130,8 @@ mapping is needed. Create the source with *Source format → Lightspeed Restaura
 - **Capabilities**: completed sales, refunds and deleted orders. Not in these reports: payment methods, line items, item
   voids, discounts, manager authorisation, drawer events, cash counts. Rules A (deleted *cash* order), C, D, F, G, I, L, M and N stay
   unavailable. Rule **P (Deleted order, ≥ $10.00 by default)** covers deleted orders without a payment method; rule **Q (Repeated
-  deletions on a register, 3 within 60 minutes)** catches bursts; E and J cover refunds; K covers trading hours.
+  deletions on a register, 3 within 60 minutes)** catches bursts; E and J cover refunds; K covers trading hours
+  (Coogee: 08:30–22:00 daily, set on the location).
 - **Daily routine**: export both reports for the previous day and upload them, or schedule the reports and save the
   attachments into the watched folder. Re-importing overlapping days never duplicates records.
 - Verified on one real trading day (Dec 2026): 449 Sales Feed rows and 5 deleted orders imported with no failures; the four deletions on POS 3 within 20 seconds raised one rule Q exception.

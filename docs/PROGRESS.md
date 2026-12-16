@@ -18,8 +18,10 @@ merged in PRs #1–#3.
   5 deleted orders) imported with 0 failures in a throwaway test organisation; they are not stored in the repository.
 - Built-in rule **Q_REPEATED_DELETIONS_REGISTER** (3 deletions/voids on one register within 60 minutes): the exports
   always show `* STAFF *` (confirmed by the business), so bursts are grouped by register instead of staff.
-- Open questions for the business: Coogee's trading hours, whether the scheduled Insights emails attach CSVs (to
-  automate the folder drop).
+- Coogee trading hours (confirmed by the business): 08:30–22:00 every day. Enter them on the location as
+  `{"mon": [["08:30", "22:00"]], …, "sun": [["08:30", "22:00"]]}` (Locations page or `PUT /api/locations/{id}`). With
+  these hours the real day's exports raise no rule K exceptions (previously 2 against a placeholder 10:00 opening).
+- Open question for the business: whether the scheduled Insights emails attach CSVs (to automate the folder drop).
 
 ### Phase 4 — implemented and tested
 - **Opt-in per camera** (`/api/analytics`, Video Analytics page): off by default; enabling needs `analytics.manage` and an
