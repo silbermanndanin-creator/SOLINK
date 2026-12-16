@@ -17,14 +17,14 @@ from app.core.timeutil import LocalTimeError, parse_timestamp
 from app.models import Location, PosImportJob, PosIntegration, RawPosRecord
 from app.models.pos import POS_CAPABILITIES
 from app.pos import lightspeed
-from app.pos.adapters import SourceRow, adapter_for, read_csv_bytes
+from app.pos.adapters import SourceRow, _mail_error, adapter_for, read_csv_bytes
 from app.pos.importer import FINAL_ONLY_WARNING, import_rows
 from app.pos.mapping import DEFAULT_EVENT_VALUES, TARGET_FIELDS, MappingConfig, row_hash, suggest_mapping
 from app.services.audit import audit
-from app.services.sync import pull_sync, scan_folder
+from app.services.sync import pull_sync, scan_folder, scan_mailbox
 
 router = APIRouter(prefix="/api", tags=["pos"])
-KINDS = ("csv", "folder", "webhook", "rest", "database")
+KINDS = ("csv", "folder", "email", "webhook", "rest", "database")
 
 
 def integ_out(i: PosIntegration) -> dict:
@@ -75,8 +75,8 @@ def _check(body, scope, db):
     if preset is not None:
         if preset != lightspeed.PRESET:
             raise HTTPException(422, f"unknown preset {preset!r}")
-        if body.kind not in ("csv", "folder"):
-            raise HTTPException(422, "the Lightspeed preset reads CSV report exports (csv or folder)")
+        if body.kind not in ("csv", "folder", "email"):
+            raise HTTPException(422, "the Lightspeed preset reads CSV report exports (csv, folder or email)")
         site_codes = ((body.config or {}).get("lightspeed") or {}).get("site_codes")
         if body.location_id is None and not site_codes:
             raise HTTPException(422, "choose the store: Deleted Orders exports have no site column")
@@ -95,6 +95,19 @@ def _check(body, scope, db):
         if lifecycle & set(body.capabilities):
             raise HTTPException(422, "a final-only export cannot provide lifecycle events "
                                      f"({sorted(lifecycle & set(body.capabilities))})")
+    if body.kind == "email":
+        cfg = body.config or {}
+        if not str(cfg.get("imap_host", "")).strip() or not str(cfg.get("imap_username", "")).strip():
+            raise HTTPException(422, "an email source needs the mail server (IMAP) and the mailbox username")
+        if cfg.get("imap_security", "ssl") not in ("ssl", "starttls"):
+            raise HTTPException(422, "imap_security must be ssl or starttls")
+        try:
+            port = int(cfg.get("imap_port") or 993)
+            days = int(cfg.get("lookback_days") or 3)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "imap_port and lookback_days must be numbers") from None
+        if not (1 <= port <= 65535 and 1 <= days <= 31):
+            raise HTTPException(422, "imap_port must be 1-65535 and lookback_days 1-31")
     if body.location_id is not None:
         scope.check_object(db.get(Location, body.location_id), location_attr="id")
     if any(k in json.dumps(body.config).lower() for k in ("password", "secret", "token", "apikey", "api_key")):
@@ -164,6 +177,11 @@ def sync_integration(iid: int, scope: Scope = Depends(require("integrations.mana
     i = _get_integ(db, scope, iid)
     if i.kind == "folder":
         return {"files_imported": scan_folder(db, i)}
+    if i.kind == "email":
+        try:
+            return {"files_imported": scan_mailbox(db, i)}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, _mail_error(exc)) from None
     if i.kind in ("rest", "database"):
         return job_out(pull_sync(db, i, user_id=scope.user.id))
     raise HTTPException(422, f"{i.kind} integrations are not pulled")
@@ -196,7 +214,7 @@ def _preview(content: bytes, integ: PosIntegration) -> dict:
 async def upload_csv(iid: int, file: UploadFile = File(...), scope: Scope = Depends(require("pos.import")),
                      db: Session = Depends(get_db)):
     i = _get_integ(db, scope, iid)
-    if i.kind not in ("csv", "folder"):
+    if i.kind not in ("csv", "folder", "email"):
         raise HTTPException(422, "uploads are only for CSV integrations")
     content = await file.read()
     try:

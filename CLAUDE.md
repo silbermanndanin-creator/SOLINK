@@ -7,6 +7,7 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - `backend/` FastAPI + SQLAlchemy 2 + Alembic + Celery. Entry `app/main.py`. CLI `python -m app.cli`.
   - `app/pos/` canonical events, CSV mapping (`mapping.py`), ingestion/projection (`ingest.py`), adapters, importer;
     `lightspeed.py` preset for the business's POS (Lightspeed O-Series Sales Feed + Deleted Orders CSV reports, no API)
+    received by upload, a watched folder, or a mailbox (`EmailInboxAdapter`: IMAP, read-only, scheduled report emails)
   - `app/rules/` rule schema (strict pydantic), built-in rules A–O, evaluation engine
   - `app/services/` playback sync, media relay (`media.py`: MediaMTX paths, segment index, health), analytics, notifications, reports, retention, audit
   - `app/seed/` demo simulator (`simulator.py`) and demo org (`demo.py`)
@@ -17,7 +18,8 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
   - `app/api/analytics.py` + `services/vision.py` opt-in on-premises analytics: models (pinned SHA-256, `fetch-models`),
     motion index, YOLOX detector (ONNX Runtime), zones, per-minute samples, presence events, after-hours alerts, `run_analysis`
   - `tests/` pytest against real PostgreSQL (`storevision_test`, schema recreated per run); `test_media.py` needs a real
-    `mediamtx` (set `SV_TEST_MEDIAMTX_BIN`) + ffmpeg, else skips
+    `mediamtx` (set `SV_TEST_MEDIAMTX_BIN`) + ffmpeg, else skips; `test_email_import.py` needs `pymap`
+    (`SV_TEST_PYMAP_BIN`) + openssl, else skips
 - `frontend/` Next.js 15 app router, Tailwind, hand-written shadcn-style UI in `components/ui`. `/api/*` is proxied to the backend.
 - `deploy/mediamtx/mediamtx.yml` relay config (paths are added at runtime by the API, `paths: {}`).
 - `docs/` all project documentation. `scripts/` setup, run, test, backup/restore.

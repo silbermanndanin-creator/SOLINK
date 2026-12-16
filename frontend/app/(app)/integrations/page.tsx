@@ -24,6 +24,7 @@ export default function Integrations() {
   const [creating, setCreating] = useState(false);
   const [wizard, setWizard] = useState<any | null>(null);
   const [secret, setSecret] = useState<{ id: number; value: string } | null>(null);
+  const [mailPw, setMailPw] = useState<any | null>(null);
   const genSecret = async (id: number) => {
     if (!window.confirm("Generate a new webhook secret? The previous secret will stop working.")) return;
     const r = await api<any>(`/api/integrations/${id}/secret`, { json: { generate: true } });
@@ -52,11 +53,17 @@ export default function Integrations() {
                     <code className="mx-1 rounded bg-muted px-1">X-StoreVision-Signature: t=&lt;unix&gt;,v1=&lt;hex HMAC-SHA256(secret, t + &quot;.&quot; + body)&gt;</code>
                     {secret && secret.id === i.id && <div className="mt-2 rounded border border-warning bg-warning/10 p-2 text-foreground">New secret (shown once): <code className="break-all">{secret.value}</code></div>}</div>}
                   <div className="flex flex-wrap gap-2">
-                    {["csv", "folder"].includes(i.kind) && can("pos.import") && <Button size="sm" onClick={() => setWizard(i)}><Upload />Import CSV</Button>}
+                    {i.kind === "email" && <div className="w-full text-xs text-muted-foreground">Checks <b>{i.config?.imap_username}</b> on {i.config?.imap_host} every 5 minutes{i.config?.from_filter ? <> for mail from <b>{i.config.from_filter}</b></> : null} and imports CSV attachments (also inside .zip). The mailbox is only read: nothing is marked read, moved or deleted.{!i.has_secret && <span className="text-warning"> Set the mailbox password to start.</span>}</div>}
+                    {["csv", "folder", "email"].includes(i.kind) && can("pos.import") && <Button size="sm" onClick={() => setWizard(i)}><Upload />Import CSV</Button>}
+                    {i.kind === "email" && can("integrations.manage") && <Button size="sm" variant="outline" onClick={() => setMailPw(i)}>{i.has_secret ? "Change mailbox password" : "Set mailbox password"}</Button>}
                     {i.kind === "webhook" && can("integrations.manage") && <Button size="sm" variant="outline" onClick={() => genSecret(i.id)}>{i.has_secret ? "Rotate secret" : "Generate secret"}</Button>}
-                    {["folder", "rest", "database"].includes(i.kind) && can("integrations.manage") && <>
+                    {["folder", "email", "rest", "database"].includes(i.kind) && can("integrations.manage") && <>
                       <Button size="sm" variant="outline" onClick={() => test(i.id)}>Test connection</Button>
-                      <Button size="sm" variant="outline" onClick={async () => { await api(`/api/integrations/${i.id}/sync`, { method: "POST" }); jobs.reload(); }}>Sync now</Button></>}
+                      <Button size="sm" variant="outline" onClick={async () => {
+                        try { await api(`/api/integrations/${i.id}/sync`, { method: "POST" }); }
+                        catch (e: any) { window.alert(`Failed: ${e.message}`); }
+                        jobs.reload(); integ.reload();
+                      }}>{i.kind === "email" ? "Check now" : "Sync now"}</Button></>}
                   </div>
                 </CardContent></Card>))}
         </div>
@@ -68,6 +75,7 @@ export default function Integrations() {
                 <TD className="text-right tabular">{j.rows_total}</TD><TD className="text-right tabular">{j.rows_inserted}</TD><TD className="text-right tabular">{j.rows_duplicate}</TD>
                 <TD className="text-right tabular">{j.rows_failed}</TD><TD className="text-right tabular">{j.exceptions_created}</TD></TR>)}</TBody></Table>)}</CardContent></Card>
       </>}
+      {mailPw && <MailboxPassword integration={mailPw} onClose={() => setMailPw(null)} onSaved={() => { setMailPw(null); integ.reload(); }} />}
       {creating && meta.data && <CreateIntegration meta={meta.data} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); integ.reload(); }} />}
     </div>
   );
@@ -75,7 +83,7 @@ export default function Integrations() {
 
 function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: () => void; onCreated: () => void }) {
   const { me } = useSession();
-  const [f, setF] = useState<any>({ preset: "", staff_names: false, name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "", base_url: "", path: "", query: "" });
+  const [f, setF] = useState<any>({ preset: "", staff_names: false, name: "", kind: "csv", location_id: me.locations[0]?.id ?? "", export_mode: "final_only", capabilities: ["completed_transactions"], folder_path: "", base_url: "", path: "", query: "", imap_host: "imap.gmail.com", imap_port: "993", imap_security: "ssl", imap_username: "", from_filter: "", mailbox: "INBOX" });
   const [err, setErr] = useState<string | null>(null);
   const lifecycle = ["deletion_events", "void_events", "line_void_events", "modification_events"];
   const save = async () => {
@@ -83,6 +91,8 @@ function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: (
     if (f.kind === "folder") config.folder_path = f.folder_path;
     if (f.kind === "rest") Object.assign(config, { base_url: f.base_url, path: f.path });
     if (f.kind === "database") config.query = f.query;
+    if (f.kind === "email") Object.assign(config, { imap_host: f.imap_host.trim(), imap_port: Number(f.imap_port) || 993, imap_security: f.imap_security,
+      imap_username: f.imap_username.trim(), mailbox: f.mailbox.trim() || "INBOX", ...(f.from_filter.trim() ? { from_filter: f.from_filter.trim() } : {}) });
     try {
       await api("/api/integrations", { json: { name: f.name, kind: f.kind, location_id: f.location_id || null, export_mode: f.export_mode, capabilities: f.preset ? (f.staff_names ? ["operator_ids"] : []) : f.capabilities, config } });
       onCreated();
@@ -92,11 +102,11 @@ function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent title="Add POS source" description="Declare only the data your POS actually exports. Rules that need missing data stay disabled.">
         <div className="space-y-3">
-          <Field label="Source format"><Select value={f.preset} onChange={(e) => setF({ ...f, preset: e.target.value, kind: e.target.value && !["csv", "folder"].includes(f.kind) ? "csv" : f.kind })}>
+          <Field label="Source format"><Select value={f.preset} onChange={(e) => setF({ ...f, preset: e.target.value, kind: e.target.value && !["csv", "folder", "email"].includes(f.kind) ? "csv" : f.kind })}>
             <option value="">Generic (map the columns yourself)</option>{(meta.presets ?? []).map((p: any) => <option key={p.key} value={p.key}>{p.label}</option>)}</Select></Field>
           <Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Type"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{meta.kinds.filter((k: string) => !f.preset || ["csv", "folder"].includes(k)).map((k: string) => <option key={k} value={k}>{k === "csv" ? "csv (upload files)" : k === "folder" ? "folder (scheduled pick-up)" : k}</option>)}</Select></Field>
+            <Field label="Type"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{meta.kinds.filter((k: string) => !f.preset || ["csv", "folder", "email"].includes(k)).map((k: string) => <option key={k} value={k}>{k === "csv" ? "csv (upload files)" : k === "folder" ? "folder (scheduled pick-up)" : k === "email" ? "email (scheduled reports to a mailbox)" : k}</option>)}</Select></Field>
             <Field label="Default location"><Select value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}>{me.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></Field></div>
           {f.preset ? <div className="space-y-2 text-xs">
             <p className="text-muted-foreground">Upload or drop the <b>Sales Feed</b> and <b>Deleted Orders</b> CSV exports. Each file is recognised by its columns. The default location is used for Deleted Orders, which have no site column.</p>
@@ -112,13 +122,54 @@ function CreateIntegration({ meta, onClose, onCreated }: { meta: any; onClose: (
           {f.kind === "folder" && <Field label="Folder path on the server (read-only)"><Input value={f.folder_path} onChange={(e) => setF({ ...f, folder_path: e.target.value })} /></Field>}
           {f.kind === "rest" && <div className="grid grid-cols-2 gap-3"><Field label="Base URL"><Input value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Field>
             <Field label="Records path"><Input value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })} /></Field></div>}
+          {f.kind === "email" && <div className="space-y-3 rounded-md border p-3">
+            <p className="text-xs text-muted-foreground">Use a mailbox only for these reports. StoreVision connects out to it over IMAP (TLS) every 5 minutes and reads it without changing anything. You set its password after creating the source; for Gmail that is an <b>app password</b>.</p>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2"><Field label="Mail server (IMAP)"><Input value={f.imap_host} onChange={(e) => setF({ ...f, imap_host: e.target.value })} /></Field></div>
+              <Field label="Port"><Input inputMode="numeric" value={f.imap_port} onChange={(e) => setF({ ...f, imap_port: e.target.value })} /></Field></div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Mailbox username (email address)"><Input autoComplete="off" value={f.imap_username} onChange={(e) => setF({ ...f, imap_username: e.target.value })} /></Field>
+              <Field label="Security"><Select value={f.imap_security} onChange={(e) => setF({ ...f, imap_security: e.target.value, imap_port: e.target.value === "ssl" ? "993" : "143" })}>
+                <option value="ssl">TLS (port 993)</option><option value="starttls">STARTTLS (port 143)</option></Select></Field></div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Only mail from (optional)"><Input placeholder="e.g. lightspeedhq.com" value={f.from_filter} onChange={(e) => setF({ ...f, from_filter: e.target.value })} /></Field>
+              <Field label="Folder"><Input value={f.mailbox} onChange={(e) => setF({ ...f, mailbox: e.target.value })} /></Field></div>
+          </div>}
           {f.kind === "database" && <Field label="Read-only SELECT query"><Input value={f.query} onChange={(e) => setF({ ...f, query: e.target.value })} /></Field>}
           {!f.preset && <fieldset><legend className="mb-1 text-xs font-medium text-muted-foreground">Data supplied</legend>
             <div className="grid grid-cols-2 gap-1">{Object.entries(meta.capabilities).map(([k, v]) => (
               <label key={k} className="flex items-center gap-1.5 text-xs"><input type="checkbox" disabled={f.export_mode === "final_only" && lifecycle.includes(k)}
                 checked={f.capabilities.includes(k)} onChange={() => setF({ ...f, capabilities: f.capabilities.includes(k) ? f.capabilities.filter((c: string) => c !== k) : [...f.capabilities, k] })} />{v as string}</label>))}</div></fieldset>}
           {err && <p className="text-xs text-destructive">{err}</p>}
-          <div className="flex justify-end"><Button onClick={save} disabled={f.name.length < 2}>Create</Button></div>
+          <div className="flex justify-end"><Button onClick={save} disabled={f.name.length < 2 || (f.kind === "email" && (!f.imap_host.trim() || !f.imap_username.trim()))}>Create</Button></div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MailboxPassword({ integration, onClose, onSaved }: { integration: any; onClose: () => void; onSaved: () => void }) {
+  const [pw, setPw] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await api(`/api/integrations/${integration.id}/secret`, { json: { secret: pw } });
+      setPw("");
+      const r = await api<any>(`/api/integrations/${integration.id}/test`, { method: "POST" });
+      setMsg({ ok: r.ok, text: r.message });
+      if (r.ok) setTimeout(onSaved, 1200);
+    } catch (e: any) { setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title="Mailbox password" description={`For ${integration.config?.imap_username}. Stored encrypted and never shown again. For Gmail, create an app password (Google Account → Security → App passwords) and paste it here.`}>
+        <div className="space-y-3">
+          <Field label="Password or app password"><Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+          {msg && <p className={`text-xs ${msg.ok ? "text-success" : "text-destructive"}`}>{msg.ok ? "Connected: " : "Not connected: "}{msg.text}</p>}
+          <div className="flex justify-end"><Button onClick={save} disabled={!pw || busy}>{busy ? "Checking…" : "Save and test"}</Button></div>
         </div>
       </DialogContent>
     </Dialog>
