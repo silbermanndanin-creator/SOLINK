@@ -46,6 +46,13 @@ Use a dedicated **read-only / viewer** account on each camera or NVR. Do not cha
 To fix a camera's address or login later, use **Edit** in the camera table. Leave username or password empty to keep
 the saved one. Saving reconnects the camera straight away.
 
+To get rid of a camera registered by mistake (for example the wrong channel), use **Remove**. Only cameras with no
+recordings, saved clips or video events can be removed; a camera with footage can only be disabled, and its footage is
+deleted by the retention policy.
+
+**"Invalid data found when processing input"** for a Hikvision NVR channel usually means that channel has no camera on
+it. Check which channel numbers have cameras in the NVR's live view (channel N is `N01` main / `N02` sub).
+
 **Retries and lockouts.** NVRs such as Hikvision lock out a user, or the whole client computer, after a few failed
 logins; the client is usually locked out for about 30 minutes, including from the NVR's own web page. The relay pulls each camera
 through `deploy/mediamtx/sv-pull.sh` (mounted at `/sv-pull.sh`; `SV_MEDIA_PULL_SCRIPT` if elsewhere). After a rejected

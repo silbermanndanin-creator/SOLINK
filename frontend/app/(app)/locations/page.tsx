@@ -29,6 +29,12 @@ export default function Locations() {
     try { await api(`/api/cameras/${id}`, { method: "PATCH", json: body }); cams.reload(); }
     catch (e: any) { setCamErr(e.message); }
   };
+  const removeCam = async (c: any) => {
+    if (!window.confirm(`Remove camera "${c.name}"? This only works for cameras with no recorded footage; otherwise disable it instead.`)) return;
+    setCamErr(null);
+    try { await api(`/api/cameras/${c.id}`, { method: "DELETE" }); cams.reload(); regs.reload(); }
+    catch (e: any) { setCamErr(e.message); }
+  };
   return (
     <div>
       <PageHeader title="Locations" description="Stores, POS registers, cameras and the register-to-camera links used for evidence playback." />
@@ -65,6 +71,7 @@ export default function Locations() {
                 <Button size="sm" variant="outline" onClick={() => setEditCam(c)}>Edit</Button>
                 <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { enabled: !c.enabled })}>{c.enabled ? "Disable" : "Enable"}</Button>
                 <Button size="sm" variant="outline" onClick={() => patchCam(c.id, { recording_enabled: !c.recording_enabled })}>{c.recording_enabled ? "Stop recording" : "Record"}</Button>
+                <Button size="sm" variant="ghost" className="text-destructive" onClick={() => removeCam(c)}>Remove</Button>
                 <Button size="sm" variant="ghost" onClick={() => {
                   if (c.audio_enabled) return patchCam(c.id, { audio_enabled: false });
                   if (window.confirm("Recording audio can be unlawful (for example under the NSW Surveillance Devices Act 2007) and needs signage, consent and legal advice. Confirm you have obtained legal advice and that this camera is not in a private area.")) patchCam(c.id, { audio_enabled: true, audio_legal_acknowledgement: true });

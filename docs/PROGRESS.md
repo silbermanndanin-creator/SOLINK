@@ -19,8 +19,12 @@ merged in PRs #1–#3.
   about 9); fixing it connected at once; repeated changes left exactly one pull running; disabling left none.
 - **Edit** dialog for cameras: name, stream URLs, and a new username and/or password (empty = keep). In PATCH, username
   and password now update independently.
-- Still open at the store: the first camera showed "Invalid data found when processing input" before the lockout.
-  Re-test once the correct `coogee` password is saved.
+- Store finding: "Invalid data found when processing input" was the channel, not the login. Channel 1 (`102`) has
+  no camera on the store NVR; the counter camera is channel 2 (`202` sub / `201` main), confirmed with mpv on the store
+  PC (640×360 H.264 20 fps on the sub stream, over TCP like the relay).
+- **Remove** camera (`DELETE /api/cameras/{id}`, `cameras.manage`, audited `camera.deleted`): only for cameras with no
+  recordings, saved clips or video events (409 otherwise, so evidence-bearing cameras can only be disabled). The relay
+  path is removed by the reconcile. Tested in `test_recording_storage.py`.
 
 ### Recording schedule and storage guard — implemented and tested
 - Per-camera **Record: always / trading hours only** (`cameras.record_schedule`, migration 0007): uses the location's

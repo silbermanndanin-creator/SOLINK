@@ -210,3 +210,23 @@ def test_camera_edit_changes_password_only_and_uses_backoff_script(db, world):
     assert run.endswith("rtsp://coogee:second-pass@192.168.1.6:554/Streaming/Channels/102")
     audit = db.scalar(select(AuditLog).where(AuditLog.entity_id == str(cid), AuditLog.action == "camera.updated"))
     assert "second-pass" not in str(audit.details)
+
+
+def test_delete_camera_only_without_footage(db, world, tmp_path):
+    c = world.client
+    r = c.post("/api/cameras", headers=world.h, json={
+        "location_id": world.loc.id, "name": "Wrong channel", "username": "coogee", "password": "pw",
+        "streams": [{"kind": "sub", "url": "rtsp://192.168.1.6:554/Streaming/Channels/102"}]})
+    cid = r.json()["id"]
+    assert c.delete(f"/api/cameras/{cid}", headers=world.h).status_code == 204
+    db.expire_all()
+    assert db.get(Camera, cid) is None
+    assert db.scalar(select(AuditLog).where(AuditLog.entity_id == str(cid), AuditLog.action == "camera.deleted"))
+    assert c.delete(f"/api/cameras/{cid}", headers=world.h).status_code == 404
+    # a camera with footage is evidence-bearing: disable, never delete
+    now = datetime.now(UTC)
+    db.add(VideoSegment(organisation_id=world.org.id, camera_id=world.cam.id, start_at=now - timedelta(minutes=5),
+                        end_at=now, file_path=str(tmp_path / "x.mp4"), size_bytes=1, complete=True))
+    db.commit()
+    r = c.delete(f"/api/cameras/{world.cam.id}", headers=world.h)
+    assert r.status_code == 409 and "Disable it instead" in r.json()["detail"]
