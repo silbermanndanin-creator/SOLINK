@@ -41,7 +41,16 @@ DETECT_HEARTBEAT_S = 30     # run the detector at least this often even without 
 TRACK_TTL_S = 3.0
 PERSON = 0
 VEHICLES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
-ZONE_TYPES = ("occupancy", "queue", "after_hours", "counting_line")
+ZONE_TYPES = ("occupancy", "queue", "after_hours", "counting_line", "table")
+# Dirty-table timing (experimental). A table zone is compared with a reference picture of it clean, only while nobody is
+# at it. Nothing about people is stored: a person only makes the table "busy" (not judged) for that moment.
+TABLE_W = 128                  # reference/compare width in pixels (height follows the table's shape)
+TABLE_PIXEL_DELTA = 30         # grey-level difference (after brightness normalisation) that counts as changed
+TABLE_DIRTY_FRACTION = 0.04    # share of the table that must differ from the clean picture to count as not clean
+TABLE_MIN_DIRTY_S = 20         # not clean this long, with nobody at the table, before an episode starts
+TABLE_MIN_CLEAN_S = 10         # back to clean this long before the episode ends as "cleared"
+TABLE_REOCCUPIED_S = 120       # people at a not-cleaned table this long: the episode ends as "reoccupied"
+TABLE_CONTINUE_S = 300         # an open episode continues into the next recording if that starts within this gap
 
 # Pinned models. Fetched by scripts/fetch-models.sh; verified by SHA-256 before use.
 MODELS: dict[str, dict] = {
@@ -410,6 +419,117 @@ class LineCounter:
         return crossings
 
 
+# ---------------------------------------------------------------- dirty tables (experimental)
+
+def _poly_px(poly: list[list[float]], w: int, h: int) -> tuple[int, int, int, int]:
+    xs = [p[0] * w for p in poly]
+    ys = [p[1] * h for p in poly]
+    x1, y1 = max(0, int(min(xs))), max(0, int(min(ys)))
+    x2, y2 = min(w, int(np.ceil(max(xs)))), min(h, int(np.ceil(max(ys))))
+    return x1, y1, max(x1 + 2, x2), max(y1 + 2, y2)
+
+
+def table_crop(frame: np.ndarray, poly: list[list[float]]) -> tuple[np.ndarray, np.ndarray]:
+    """The table's bounding box as a small grey image, and a mask of the table polygon inside it."""
+    import cv2
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = _poly_px(poly, w, h)
+    th = max(8, int(round(TABLE_W * (y2 - y1) / max(1, x2 - x1))))
+    grey = cv2.resize(cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY), (TABLE_W, th), interpolation=cv2.INTER_AREA)
+    mask = np.zeros((th, TABLE_W), np.uint8)
+    pts = np.array([[(p[0] * w - x1) / max(1, x2 - x1) * TABLE_W, (p[1] * h - y1) / max(1, y2 - y1) * th] for p in poly],
+                   np.int32)
+    cv2.fillPoly(mask, [pts], 1)
+    return grey, mask.astype(bool)
+
+
+def table_changed_fraction(grey: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> float:
+    """Share of the table that differs from its clean reference, after evening out overall brightness."""
+    import cv2
+    if grey.shape != ref.shape or not mask.any():
+        return 1.0
+    a = cv2.GaussianBlur(grey, (5, 5), 0).astype(np.float32)
+    b = cv2.GaussianBlur(ref, (5, 5), 0).astype(np.float32)
+    a -= a[mask].mean()
+    b -= b[mask].mean()
+    return float((np.abs(a - b)[mask] > TABLE_PIXEL_DELTA).mean())
+
+
+def person_at_table(people: list["Det"], poly: list[list[float]]) -> bool:
+    """Someone overlaps the table (sitting, standing at it or clearing it): the table is not judged at that moment."""
+    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+    tx1, ty1, tx2, ty2 = min(xs), min(ys), max(xs), max(ys)
+    area = max(1e-6, (tx2 - tx1) * (ty2 - ty1))
+    for d in people:
+        ix = max(0.0, min(tx2, d.box[2]) - max(tx1, d.box[0]))
+        iy = max(0.0, min(ty2, d.box[3]) - max(ty1, d.box[1]))
+        if ix * iy >= 0.05 * area:
+            return True
+    return False
+
+
+@dataclass
+class TableEpisode:
+    start: float
+    end: float
+    outcome: str            # cleared | reoccupied | open (still not clean at the end of the recording)
+    continues: bool = False  # carried over from an open episode of the previous recording
+    max_changed: float = 0.0
+
+
+class TableWatcher:
+    """Times how long a table stays not clean after people leave it, until it is cleared (or people sit down again).
+
+    Inputs per sample: whether someone is at the table, and (when nobody is) whether it differs from the clean picture."""
+
+    def __init__(self, open_episode: bool = False):
+        self.episodes: list[TableEpisode] = []
+        self.cur: TableEpisode | None = TableEpisode(0.0, 0.0, "open", continues=True) if open_episode else None
+        self.dirty_since: float | None = None
+        self.clean_since: float | None = None
+        self.busy_since: float | None = None
+
+    def update(self, t: float, busy: bool, changed: float | None) -> None:
+        dirty = changed is not None and changed >= TABLE_DIRTY_FRACTION
+        if busy:
+            self.busy_since = t if self.busy_since is None else self.busy_since
+            self.clean_since = None
+            if self.cur is None:
+                self.dirty_since = None  # a table in use is not "left dirty"
+            elif t - self.busy_since >= TABLE_REOCCUPIED_S:
+                self._close(self.busy_since, "reoccupied")
+            return
+        self.busy_since = None
+        if self.cur is None:
+            if dirty:
+                self.dirty_since = t if self.dirty_since is None else self.dirty_since
+                if t - self.dirty_since >= TABLE_MIN_DIRTY_S:
+                    self.cur = TableEpisode(self.dirty_since, t, "open", max_changed=changed or 0.0)
+            else:
+                self.dirty_since = None
+            return
+        self.cur.end = t
+        if dirty:
+            self.clean_since = None
+            self.cur.max_changed = max(self.cur.max_changed, changed or 0.0)
+        else:
+            self.clean_since = t if self.clean_since is None else self.clean_since
+            if t - self.clean_since >= TABLE_MIN_CLEAN_S:
+                self._close(self.clean_since, "cleared")
+
+    def _close(self, at: float, outcome: str) -> None:
+        self.cur.end, self.cur.outcome = max(self.cur.start, at), outcome
+        self.episodes.append(self.cur)
+        self.cur, self.dirty_since, self.clean_since, self.busy_since = None, None, None, None
+
+    def finish(self, t: float) -> list[TableEpisode]:
+        if self.cur is not None:
+            self.cur.end = max(self.cur.end, t)
+            self.episodes.append(self.cur)
+            self.cur = None
+        return self.episodes
+
+
 # ---------------------------------------------------------------- trading hours
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -463,7 +583,8 @@ def _zone_dict(z: CameraZone) -> dict:
 
 
 def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings: dict, loc: Location | None,
-                 detector: Detector | None, faces: FaceDetector | None = None, thumb_dir: Path | None = None) -> dict:
+                 detector: Detector | None, faces: FaceDetector | None = None, thumb_dir: Path | None = None,
+                 open_tables: set[int] | None = None) -> dict:
     """Pure analysis of one recording. Returns motion grid, per-minute buckets and presence episodes."""
     import cv2
     fps = get_settings().analytics_sample_fps
@@ -472,6 +593,10 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
                        "in_side": z["config"].get("in_side", "right")}
              for z in zones if z["type"] == "counting_line" and len(z["polygon"]) == 2}
     ah_zones = [zid for zid, z in polys.items() if z["type"] == "after_hours"]
+    tables = {z["id"]: z for z in zones if z["type"] == "table" and len(z["polygon"]) >= 3
+              and z.get("reference") is not None and detector is not None and settings["detect_people"]}
+    watchers = {zid: TableWatcher(zid in (open_tables or set())) for zid in tables}
+    last_people: list[Det] = []
     counter = LineCounter(lines)
     motion = MotionGrid()
     grids: list[np.ndarray] = []
@@ -507,8 +632,16 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
         if use_det and (cells.any() or t - last_people_t <= EPISODE_GAP_S or t - last_det_t >= DETECT_HEARTBEAT_S):
             dets = detector.detect(frame, settings["min_confidence"], vehicles=settings["detect_vehicles"])
             last_det_t = t
+        ran = bool(dets) or (use_det and last_det_t == t)
         people = [d for d in dets if d.kind == "person" and settings["detect_people"]]
         vehicles = [d for d in dets if d.kind == "vehicle"]
+        if ran:
+            last_people = people
+        for zid, z in tables.items():
+            # without a fresh detection, the last people seen stand in (the detector re-runs on any motion)
+            busy = person_at_table(people if ran else last_people, z["polygon"])
+            changed = None if busy else table_changed_fraction(*_table_pair(frame, z))
+            watchers[zid].update(t, busy, changed)
         if people:
             last_people_t = t
         pconf = max((d.conf for d in people), default=0.0)
@@ -542,8 +675,34 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
                     acc.buckets.setdefault((zid, minute), {"samples": b["samples"], "people_sum": 0, "people_max": 0,
                                                            "vehicles_max": 0, "entries": 0, "exits": 0})
     grid = np.array(grids, bool) if grids else np.zeros((0, GRID_H, GRID_W), bool)
+    last_t = offsets[-1] / 1000 if offsets else 0.0
     return {"offsets_ms": offsets, "grid": grid, "buckets": acc.buckets, "episodes": acc.episodes,
-            "frames": len(offsets), "detector": detector.name if detector else None}
+            "frames": len(offsets), "detector": detector.name if detector else None,
+            "tables": {zid: w.finish(last_t) for zid, w in watchers.items()}}
+
+
+def _table_pair(frame: np.ndarray, z: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    grey, mask = table_crop(frame, z["polygon"])
+    return grey, z["reference"], mask
+
+
+def table_reference_path(cam: Camera, zone_id: int) -> Path:
+    return get_settings().data_dir.resolve() / "analytics" / str(cam.organisation_id) / str(cam.id) / f"table_{zone_id}.png"
+
+
+def load_table_reference(path: str | None) -> np.ndarray | None:
+    import cv2
+    if not path or not Path(path).is_file():
+        return None
+    return cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+
+
+def latest_frame(path: Path) -> np.ndarray | None:
+    """The last sampled frame of a recording, at analysis size."""
+    frame = None
+    for _, f in sample_frames(path, 1.0):
+        frame = f
+    return frame
 
 
 def _thumbnail(frame: np.ndarray, people: list[Det], faces: FaceDetector | None, thumb_dir: Path) -> str:
@@ -609,10 +768,34 @@ def _store(db: Session, seg: VideoSegment, cam: Camera, res: dict) -> dict:
             events += 1
             if kind == "after_hours_person":
                 alerts.append(ev)
+    for zid, eps in (res.get("tables") or {}).items():
+        for e in eps:
+            start = seg.start_at + timedelta(seconds=e.start)
+            end = seg.start_at + timedelta(seconds=e.end + step)
+            prev = _open_table_event(db, cam.id, zid, seg.start_at) if e.continues else None
+            if prev is not None:  # the table was still not clean at the end of the previous recording
+                prev.end_at = max(prev.end_at, end)
+                prev.details = {**prev.details, "outcome": e.outcome,
+                                "max_changed": round(max(prev.details.get("max_changed", 0), e.max_changed), 3)}
+                continue
+            db.add(VideoEvent(organisation_id=seg.organisation_id, camera_id=cam.id, zone_id=zid, segment_id=seg.id,
+                              event_type="table_dirty", start_at=start, end_at=end, confidence=None,
+                              details={"outcome": e.outcome, "max_changed": round(e.max_changed, 3), "experimental": True,
+                                       "analysis_version": ANALYSIS_VERSION}))
+            events += 1
     db.flush()
     for ev in alerts:
         _alert_after_hours(db, cam, ev)
     return {"frames": res["frames"], "events": events, "alerts": len(alerts)}
+
+
+def _open_table_event(db: Session, camera_id: int, zone_id: int, seg_start: datetime) -> VideoEvent | None:
+    """A table episode still open at the end of the recording just before this one."""
+    ev = db.scalar(select(VideoEvent).where(
+        VideoEvent.camera_id == camera_id, VideoEvent.zone_id == zone_id, VideoEvent.event_type == "table_dirty",
+        VideoEvent.end_at >= seg_start - timedelta(seconds=TABLE_CONTINUE_S), VideoEvent.start_at <= seg_start)
+        .order_by(VideoEvent.end_at.desc()).limit(1))
+    return ev if ev is not None and (ev.details or {}).get("outcome") == "open" else None
 
 
 def _greatest(a, b):
@@ -638,6 +821,12 @@ def analyse_segment(db: Session, seg: VideoSegment) -> dict:
     settings = camera_settings(cam)
     zones = [_zone_dict(z) for z in db.scalars(select(CameraZone).where(CameraZone.camera_id == cam.id,
                                                                         CameraZone.enabled.is_(True)))]
+    open_tables = set()
+    for z in zones:
+        if z["type"] == "table":
+            z["reference"] = load_table_reference(z["config"].get("reference"))
+            if z["reference"] is not None and _open_table_event(db, cam.id, z["id"], seg.start_at) is not None:
+                open_tables.add(z["id"])
     detector = None
     if settings["detect_people"] or settings["detect_vehicles"]:
         detector = get_detector()
@@ -648,7 +837,7 @@ def analyse_segment(db: Session, seg: VideoSegment) -> dict:
         pass
     thumb_dir = get_settings().data_dir.resolve() / "analytics" / str(cam.organisation_id) / str(cam.id)
     res = analyse_file(Path(seg.file_path), start_at=seg.start_at, zones=zones, settings=settings, loc=loc,
-                       detector=detector, faces=faces, thumb_dir=thumb_dir)
+                       detector=detector, faces=faces, thumb_dir=thumb_dir, open_tables=open_tables)
     return _store(db, seg, cam, res)
 
 

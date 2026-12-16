@@ -8,6 +8,20 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
+### Dirty-table timing (experimental) — implemented and tested
+- Asked for at the store: staff movement through the rear door, customer wait time, line length at peak, how long
+  tables stay dirty, bin overflow. Line length (queue areas) and wait time (Little's law with POS transactions) already
+  existed. Per-person time away through the rear door was declined: it needs following an identifiable employee
+  (excluded: no identity tracking or per-person scores); the owner chose to skip the rear door. Bin overflow: later.
+- New zone type **table**: outline the table top, press **Mark clean** (saves a small grey crop of the table from the
+  latest recording; refused if someone is at it). Analysis compares the table with that picture only while no person
+  overlaps it, and records how long it stays not clean after people leave (`table_dirty` events: cleared, reoccupied or
+  still open). Overview shows a Tables card (times left, cleared, average and longest time to clear, reoccupied first,
+  "not cleared since"). Nothing about people is stored.
+- Known limits: moved chairs, tablecloths and lighting changes can read as not clean (re-mark clean); the wait estimate
+  counts online orders as served (reads low). Not yet tried on the store's real dining footage.
+- Tests: `test_tables.py` (3), `e2e/tables.js` passed; full backend suite 109 passed.
+
 ### Live at the store (16 Dec 2026)
 - All 8 cameras online and recording during trading hours (cap 200 GB); NVR password changed after it appeared in a log.
 - Sales Feed (Today Hourly) and List of all deleted orders scheduled in Lightspeed Insights and emailed as CSV to a
