@@ -27,6 +27,20 @@ export default function PlaybackPage() {
   const [reload, setReload] = useState(0);
   const cam = cams.data?.find((c) => c.id === camId);
   useEffect(() => { if (camId === null && cams.data?.length) setCamId(cams.data[0].id); }, [cams.data, camId]);
+  // Deep link from Video Analytics: /playback?camera=<id>&t=<ISO time>
+  const [link, setLink] = useState<{ camera: number; t: Date } | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const c = Number(q.get("camera")), t = q.get("t") ? new Date(q.get("t")!) : null;
+    if (c && t && !isNaN(t.getTime())) setLink({ camera: c, t });
+  }, []);
+  useEffect(() => {
+    if (!link || !cams.data?.some((c) => c.id === link.camera)) return;
+    const s = new Date(link.t.getTime() - 15000);
+    setCamId(link.camera); setDay(localDate(s, tz)); setTime(localTime(s, tz).slice(0, 5)); setTimeTouched(true);
+    setWin({ start: s.toISOString(), end: new Date(s.getTime() + minutes * 60000).toISOString() });
+    setLink(null);
+  }, [link, cams.data, tz, minutes]);
 
   const dayStart = useMemo(() => zonedToUtc(day, "00:00", tz), [day, tz]);
   const dayEnd = useMemo(() => zonedToUtc(addDays(day, 1), "00:00", tz), [day, tz]);
@@ -34,6 +48,9 @@ export default function PlaybackPage() {
     ? `/api/media/cameras/${camId}/recordings?start=${encodeURIComponent(dayStart.toISOString())}&end=${encodeURIComponent(dayEnd.toISOString())}` : null, [camId, day, reload]);
   const excs = useApi<any>(cam && can("exceptions.view")
     ? `/api/exceptions?location_id=${cam.location_id}&date_from=${day}&date_to=${day}&page_size=200&status=unreviewed,under_investigation,legitimate,operational_error,substantiated_policy_breach,insufficient_evidence` : null, [cam?.location_id, day]);
+
+  const dets = useApi<any>(camId && can("analytics.view")
+    ? `/api/analytics/events?camera_id=${camId}&start=${encodeURIComponent(dayStart.toISOString())}&end=${encodeURIComponent(dayEnd.toISOString())}&page_size=500` : null, [camId, day]);
 
   // Until the user picks a time, default the start to the most recent recorded footage of the day.
   useEffect(() => {
@@ -72,13 +89,15 @@ export default function PlaybackPage() {
       </CardContent></Card>
 
       <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Recording timeline</CardTitle>
-        <CardDescription>{rec.data ? `${Math.round(rec.data.recorded_seconds / 60)} min recorded on ${day}. Grey = no footage. Orange ticks = exceptions at this location. Click to play from that time.` : "Loading…"}</CardDescription></CardHeader>
+        <CardDescription>{rec.data ? `${Math.round(rec.data.recorded_seconds / 60)} min recorded on ${day}. Grey = no footage. Orange ticks = exceptions at this location${dets.data?.items.length ? ", blue ticks = analytics detections" : ""}. Click to play from that time.` : "Loading…"}</CardDescription></CardHeader>
         <CardContent>
           <div className="relative h-10 cursor-pointer rounded bg-muted" role="slider" aria-label="Recording timeline" aria-valuemin={0} aria-valuemax={24} aria-valuenow={0}
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const t = new Date(dayStart.getTime() + ((e.clientX - r.left) / r.width) * span - 30000);
               setTime(localTime(t, tz).slice(0, 5)); load(t); }}>
             {rec.data?.spans.map((s: any) => <div key={s.start} className="absolute inset-y-0 bg-primary/70" style={{ left: `${pct(s.start)}%`, width: `${Math.max(0.15, pct(s.end) - pct(s.start))}%` }} title={`${timeOnly(s.start, tz)}–${timeOnly(s.end, tz)}`} />)}
             {excs.data?.items.map((x: any) => <div key={x.id} className="absolute -top-1 h-3 w-0.5 bg-orange-500" style={{ left: `${pct(x.occurred_at)}%` }} title={`${x.public_id} ${x.rule_name} ${timeOnly(x.occurred_at, tz)}`} />)}
+            {dets.data?.items.map((x: any) => <div key={`d${x.id}`} className={`absolute -bottom-1 h-2.5 w-0.5 ${x.event_type === "after_hours_person" ? "bg-destructive" : "bg-sky-500"}`}
+              style={{ left: `${pct(x.start)}%` }} title={`${x.label}${x.zone_name ? ` (${x.zone_name})` : ""} ${timeOnly(x.start, tz)}`} />)}
             {win && <div className="absolute inset-y-0 border-x-2 border-foreground/80" style={{ left: `${pct(win.start)}%`, width: `${Math.max(0.3, pct(win.end) - pct(win.start))}%` }} />}
           </div>
           <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">{[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => <span key={h}>{String(h).padStart(2, "0")}:00</span>)}</div>

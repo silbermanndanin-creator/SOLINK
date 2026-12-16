@@ -12,7 +12,9 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
   - `app/api/media.py` video sessions/tokens, HLS + playback proxy, clip export + manifest
   - `app/api/investigations.py` + `services/investigations.py` cases, evidence links, findings, retention holds (`refresh_holds`)
   - `app/api/evidence.py` + `services/evidence.py` evidence zip packages, share links (public `/api/share/evidence/{token}`);
-    `services/redaction.py` FFmpeg blur/box derivatives (originals never modified)
+    `services/redaction.py` FFmpeg blur/box derivatives, optional automatic face blur (originals never modified)
+  - `app/api/analytics.py` + `services/vision.py` opt-in on-premises analytics: models (pinned SHA-256, `fetch-models`),
+    motion index, YOLOX detector (ONNX Runtime), zones, per-minute samples, presence events, after-hours alerts, `run_analysis`
   - `tests/` pytest against real PostgreSQL (`storevision_test`, schema recreated per run); `test_media.py` needs a real
     `mediamtx` (set `SV_TEST_MEDIAMTX_BIN`) + ffmpeg, else skips
 - `frontend/` Next.js 15 app router, Tailwind, hand-written shadcn-style UI in `components/ui`. `/api/*` is proxied to the backend.
@@ -45,4 +47,8 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
 - Release downloads from GitHub may be blocked in the dev container; MediaMTX was built from source (tag v1.22.1, Go).
 - Logging redaction (`core/logging.py`) collapses args except for `uvicorn.access` (its formatter unpacks args).
 - `next start` warns under `output: standalone`; use `node .next/standalone/server.js` after copying `.next/static`.
+- Analytics models live in `backend/data/models` (gitignored); `scripts/fetch-models.sh yolox_tiny yunet test_image`
+  before running `test_analytics.py` or `e2e/analytics.js`. `test_image` is test-only (OpenCV sample), never ship it.
+  Only segments starting after `cameras.analytics_ack_at` are analysed. Never add recognition/embeddings.
+- FFmpeg `drawbox` ignores `t` in x/y; animate test videos with `overlay=x='…t…'` instead.
 - Docker is not available in the original dev container, so docker-compose was written but not executed there.

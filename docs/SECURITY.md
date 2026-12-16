@@ -72,8 +72,19 @@ scope return **404** (not 403), so their existence isn't revealed. Covered by ac
   and user agent. Tokens are redacted from logs. Sharing a package that contains unredacted footage needs an explicit
   acknowledgement. Creating links needs `investigations.manage` and `video.export`.
 - **Redaction** creates a new clip (re-encoded H.264, audio removed) with a derivative manifest naming the original and
-  its SHA-256, the regions, method and reason. The original file is never modified. Redaction is manual; there is no
-  automatic face blurring.
+  its SHA-256, the regions, method and reason. The original file is never modified. Optional automatic face blurring adds a
+  face detector pass (YuNet, detection only); the manifest records the model, its SHA-256 and the warning that it can miss faces.
+
+## Video analytics
+
+- Runs on the server only, on recorded segments; nothing is sent to a third-party service. Models are downloaded once
+  by `scripts/fetch-models.sh` and checked against pinned SHA-256 hashes before loading; a model with a wrong hash is
+  treated as missing.
+- `analytics.manage` (owner, LP manager) enables cameras, edits zones and reviews detections; `analytics.view` (also store
+  managers) sees counts. Snapshots and thumbnails additionally need `video.view` and are served only from
+  `data/analytics/` after a path check. All endpoints are scoped to the user's locations (404 outside).
+- Enabling, zone changes, motion searches, snapshot views and reviews are audited.
+- No face embeddings, biometric templates or cross-camera identifiers are computed or stored.
 
 ## Data protection
 

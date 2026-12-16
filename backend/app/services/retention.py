@@ -8,11 +8,13 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import utcnow
-from app.models import (CameraHealthEvent, Camera, Notification, RawPosRecord, RetentionPolicy, SavedClip, VideoSegment)
+from app.models import (AnalyticsSample, CameraHealthEvent, Camera, Notification, RawPosRecord, RetentionPolicy, SavedClip,
+                        VideoEvent, VideoSegment)
 from app.services.audit import audit
 
 log = logging.getLogger(__name__)
-DEFAULTS = {"video": 30, "clips": 365, "raw_pos": 400, "notifications": 90, "camera_health": 180}
+DEFAULTS = {"video": 30, "clips": 365, "raw_pos": 400, "notifications": 90, "camera_health": 180,
+            "analytics": 400, "analytics_events": 90}
 
 
 def ensure_default_policies(db: Session, org_id: int) -> None:
@@ -61,6 +63,21 @@ def enforce_org(db: Session, org_id: int) -> dict:
         elif p.data_type == "camera_health":
             n = db.execute(delete(CameraHealthEvent).where(CameraHealthEvent.organisation_id == org_id,
                                                            CameraHealthEvent.occurred_at < cutoff)).rowcount
+        elif p.data_type == "analytics":  # anonymous per-minute counts
+            q = delete(AnalyticsSample).where(AnalyticsSample.organisation_id == org_id, AnalyticsSample.bucket_start < cutoff)
+            if p.location_id:
+                q = q.where(AnalyticsSample.location_id == p.location_id)
+            n = db.execute(q).rowcount
+        elif p.data_type == "analytics_events":  # detection episodes and their (face-blurred) thumbnails
+            q = select(VideoEvent).join(Camera, Camera.id == VideoEvent.camera_id).where(
+                VideoEvent.organisation_id == org_id, VideoEvent.start_at < cutoff)
+            if p.location_id:
+                q = q.where(Camera.location_id == p.location_id)
+            for ev in db.scalars(q):
+                if ev.thumbnail_path:
+                    Path(ev.thumbnail_path).unlink(missing_ok=True)
+                db.delete(ev)
+                n += 1
         p.last_run_at = now
         out[p.data_type] = out.get(p.data_type, 0) + n
     audit(db, action="retention.enforced", org_id=org_id, details=out)

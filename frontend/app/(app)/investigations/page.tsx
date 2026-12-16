@@ -216,7 +216,7 @@ function EvidenceRow({ e, tz, manage, canRedact, onRemove, onRedact }: any) {
         {manage && <Button size="sm" variant="ghost" className="h-7" onClick={onRemove}>Remove</Button>}</span>}
     </div>
     {e.type === "clip" && t?.download_url && !e.removed_at && <video className="mt-2 max-h-56 w-full rounded bg-black" src={t.download_url} controls preload="metadata" />}
-    {e.type === "clip" && t?.derivation && <p className="mt-1 text-xs text-muted-foreground">Derived from clip #{t.derived_from_clip_id}: {t.derivation.mode} over {t.derivation.regions?.length} region(s), audio removed. Reason: {t.derivation.reason}</p>}
+    {e.type === "clip" && t?.derivation && <p className="mt-1 text-xs text-muted-foreground">Derived from clip #{t.derived_from_clip_id}: {t.derivation.mode} over {t.derivation.regions?.length} region(s){t.derivation.auto_faces ? " + automatic face blur" : ""}, audio removed. Reason: {t.derivation.reason}</p>}
     {e.notes && <p className="mt-1 text-xs">{e.notes}</p>}
     <div className="mt-1 text-[11px] text-muted-foreground">Added by {e.added_by_name} · {dateTime(e.added_at, tz, false)}
       {e.removed_at && <> · Removed by {e.removed_by_name} · {dateTime(e.removed_at, tz, false)}: {e.removal_reason}</>}</div>

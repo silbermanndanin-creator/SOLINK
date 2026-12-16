@@ -15,6 +15,8 @@ PERMISSIONS: dict[str, str] = {
     "video.export": "Export video clips",
     "investigations.view": "View investigations",
     "investigations.manage": "Create and manage investigations and evidence",
+    "analytics.view": "View on-premises video analytics (counts, queues, detections)",
+    "analytics.manage": "Enable analytics on cameras, draw zones and review detections",
     "reports.view": "View reports",
     "reports.manage": "Manage report schedules",
     "locations.manage": "Manage locations and registers",
@@ -30,6 +32,7 @@ DEFAULT_ROLES: dict[str, tuple[str, set[str]]] = {
     "lp_manager": ("Loss prevention / area manager", _ALL - {"users.manage", "settings.manage", "demo.manage"}),
     "store_manager": ("Store manager", {
         "dashboard.view", "transactions.view", "transactions.export", "exceptions.view", "exceptions.review",
-        "cameras.view", "video.view", "investigations.view", "investigations.manage", "reports.view", "pos.import"}),
+        "cameras.view", "video.view", "investigations.view", "investigations.manage", "reports.view", "pos.import",
+        "analytics.view"}),
     "viewer": ("Read-only viewer", {"dashboard.view", "transactions.view", "exceptions.view", "cameras.view", "reports.view"}),
 }

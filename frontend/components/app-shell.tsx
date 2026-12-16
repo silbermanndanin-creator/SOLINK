@@ -19,7 +19,7 @@ export const NAV = [
   { href: "/transactions", label: "Transactions", icon: Receipt, perm: "transactions.view" },
   { href: "/exceptions", label: "Exceptions", icon: ShieldAlert, perm: "exceptions.view" },
   { href: "/investigations", label: "Investigations", icon: FolderSearch, perm: "investigations.view" },
-  { href: "/analytics", label: "Video Analytics", icon: ScanEye, perm: "dashboard.view" },
+  { href: "/analytics", label: "Video Analytics", icon: ScanEye, perm: "analytics.view" },
   { href: "/reports", label: "Reports", icon: FileBarChart, perm: "reports.view" },
   { href: "/alerts", label: "Alerts", icon: Bell, perm: null },
   { href: "/locations", label: "Locations", icon: Building2, perm: "transactions.view" },

@@ -6,10 +6,10 @@ Self-hosted loss-prevention platform for restaurants and retail. StoreVision lin
 > StoreVision is an independent, clean-room implementation built from publicly documented *categories* of functionality.
 > It contains no third-party proprietary code, branding, assets or private APIs. See [docs/RESEARCH.md](docs/RESEARCH.md).
 
-**Status: Phase 3 complete (POS exceptions, live/recorded/transaction-linked video, investigations and evidence packages).** Computer vision is Phase 4.
+**Status: Phase 4 complete (POS exceptions, live/recorded/transaction-linked video, investigations and evidence packages, opt-in on-premises video analytics).**
 See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemented.
 
-## What it does today (Phases 1–3)
+## What it does today (Phases 1–4)
 
 | Area | Implemented |
 |---|---|
@@ -18,7 +18,8 @@ See [docs/PROGRESS.md](docs/PROGRESS.md) for exactly what is and is not implemen
 | Review | Six review statuses, mandatory notes, adverse findings restricted to authorised reviewers, append-only review history |
 | Video | MediaMTX relay (internal only): RTSP cameras, audio stripped by default, continuous fMP4 recording, live HLS grid, playback timeline with gaps and exception markers, MP4 clip export (stream copy) with a SHA-256 evidence manifest, camera health monitoring with offline alerts. Browsers get video only through the API with short-lived per-camera tokens; viewing and exports are audited |
 | Investigations | Cases linking transactions, exceptions and clips; append-only notes; assignment; findings (adverse ones restricted to authorised reviewers); automatic retention holds; chain of custody |
-| Evidence | Zip packages with POS records, event timestamps, camera details, clips, notes, chain of custody and a SHA-256 manifest; expiring, download-limited, passcode-protected share links for external recipients; manual redaction producing labelled copies (originals untouched) |
+| Evidence | Zip packages with POS records, event timestamps, camera details, clips, notes, chain of custody and a SHA-256 manifest; expiring, download-limited, passcode-protected share links for external recipients; manual redaction and optional automatic face blurring producing labelled copies (originals untouched) |
+| Video analytics | Off by default; per-camera opt-in with a recorded privacy acknowledgement. On-premises (ONNX Runtime, Apache-2.0 YOLOX) analysis of recordings: motion search by area of the picture, anonymous people/vehicle counts, queue length with an estimated wait from POS transactions, counting lines, after-hours presence alerts with face-blurred snapshots, reviewable detections linked to playback. No face recognition, identification or cross-camera tracking |
 | Transaction ↔ video | Register↔camera mapping, per-register and per-camera clock offsets, calibration history (including from the player), sync confidence, evidence player at the calibrated moment, explicit "no footage" and gap reporting |
 | Transaction explorer | 17 filters, sort, pagination, totals, saved searches, CSV export (audited), receipt view, keyboard shortcuts |
 | Dashboard & reports | KPIs, hourly sales, normalised weekly exception rates, camera health, alerts, daily and weekly reports (suspicious activity kept separate from verified losses), location comparison (CSV), scheduled report emails |
@@ -54,6 +55,10 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#local-development). Short version:
 
 ```bash
 ./scripts/dev-setup.sh
+```
+
+```bash
+./scripts/fetch-models.sh   # optional: video analytics models (YOLOX tiny, YuNet), SHA-256 checked
 ```
 
 ```bash

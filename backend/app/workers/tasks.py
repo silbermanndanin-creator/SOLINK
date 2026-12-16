@@ -57,3 +57,11 @@ def media_maintenance() -> dict:
     from app.services.media import run_maintenance
     with SessionLocal() as db:
         return run_maintenance(db)
+
+
+@celery.task(soft_time_limit=280, time_limit=300)
+def analytics_run() -> dict:
+    """Analyse new recordings of cameras with on-premises analytics enabled."""
+    from app.services.vision import run_analysis
+    with SessionLocal() as db:
+        return run_analysis(db)

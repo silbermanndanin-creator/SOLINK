@@ -5,6 +5,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY . .
+# Analytics models (pinned SHA-256, licences in docs/THIRD_PARTY_LICENSES.md). Build with --build-arg FETCH_MODELS=false
+# to skip; analytics then stay unavailable until models are placed in SV_MODELS_DIR.
+ARG FETCH_MODELS=true
+ENV SV_MODELS_DIR=/opt/storevision/models
+RUN if [ "$FETCH_MODELS" = "true" ]; then python -m app.cli fetch-models --dir "$SV_MODELS_DIR"; fi
 RUN useradd -r -u 10001 storevision && mkdir -p /data && chown storevision /data
 USER storevision
 ENV SV_DATA_DIR=/data

@@ -57,6 +57,7 @@ const { chromium } = require('playwright');
   await p.mouse.down(); await p.mouse.move(bb.x + bb.width * 0.5, bb.y + bb.height * 0.6, { steps: 5 }); await p.mouse.up();
   await dialog().getByText('1 region(s)').waitFor();
   await dialog().locator('input').last().fill('Customer faces obscured for insurer');
+  await dialog().getByLabel(/blur faces automatically/).check();  // Phase 4: on-premises face detector as well as the drawn region
   await step('redact_dialog');
   await dialog().getByRole('button', { name: 'Create redacted copy' }).click();
   await dialog().waitFor({ state: 'detached', timeout: 60000 });
@@ -64,6 +65,7 @@ const { chromium } = require('playwright');
   const red = detail.locator('video').nth(1);
   await red.evaluate(v => new Promise((res, rej) => { if (v.readyState >= 2) res(); v.onloadeddata = res; v.onerror = () => rej(new Error('redacted clip failed to load')); v.load(); }));
   if (!(await red.evaluate(v => v.videoWidth > 0))) throw new Error('redacted clip has no video');
+  await detail.getByText(/\+ automatic face blur/).first().waitFor();
 
   // 4. Export package and create a passcode-protected share link
   await detail.getByRole('button', { name: 'Export package' }).click();

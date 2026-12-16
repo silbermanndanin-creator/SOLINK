@@ -25,6 +25,11 @@ def main(argv=None) -> int:
     sub.add_parser("enforce-retention")
     m = sub.add_parser("media-maintenance", help="sync camera paths to the relay, index recordings, check health")
     m.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
+    an = sub.add_parser("analytics-run", help="analyse new recordings of cameras with analytics enabled")
+    an.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
+    fm = sub.add_parser("fetch-models", help="download the pinned analytics models and verify their SHA-256")
+    fm.add_argument("names", nargs="*", help="yolox_nano yolox_tiny yolox_s yunet test_image (default: yolox_tiny yunet)")
+    fm.add_argument("--dir", default=None, help="target directory (default SV_MODELS_DIR)")
     a = p.parse_args(argv)
     if a.cmd == "init-reference":
         from app.seed.bootstrap import ensure_reference_data
@@ -56,6 +61,24 @@ def main(argv=None) -> int:
             with SessionLocal() as db:
                 print(json.dumps(run_maintenance(db), default=str), flush=True)
                 db.commit()
+            if a.loop <= 0:
+                break
+            time.sleep(a.loop)
+    elif a.cmd == "fetch-models":
+        from pathlib import Path
+
+        from app.services.vision import fetch_models
+        for name, state in fetch_models(a.names or None, directory=Path(a.dir) if a.dir else None).items():
+            print(f"ok   {name} ({state})")
+    elif a.cmd == "analytics-run":
+        import time
+
+        from app.services.vision import run_analysis
+        while True:
+            with SessionLocal() as db:
+                r = run_analysis(db)
+                if a.loop <= 0 or r.get("analysed") or r.get("errors"):
+                    print(json.dumps(r, default=str), flush=True)
             if a.loop <= 0:
                 break
             time.sleep(a.loop)

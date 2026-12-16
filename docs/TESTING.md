@@ -42,10 +42,32 @@ the package contents.
 cd frontend && SV_BASE_URL=http://localhost:3000 SV_E2E_EXCEPTION_ID=<id> node e2e/investigations.js /tmp/sv-shots
 ```
 
+Analytics end-to-end check (needs the models: `scripts/fetch-models.sh yolox_tiny yunet test_image`). It uses
+`e2e/analytics_fixture.py` to add synthetic recordings (a photo of a person sliding across a grey frame) to the first demo
+camera. It enables analytics through the acknowledgement dialog, draws a queue area and a counting line, analyses the
+recordings, then checks the overview (line entries ≥ 1), detections, the playback deep link and motion search. The deep
+link needs the relay configured; the rest does not.
+
+```bash
+cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/analytics.js /tmp/sv-shots
+```
+
+**Analytics tests** in `test_analytics.py`: the opt-in, scope, motion and failure tests need only FFmpeg; the counting,
+after-hours and face-blur tests skip unless the models and the test image are in `backend/data/models` (or
+`SV_MODELS_DIR`).
+
 The smoke test logs in as the demo owner, opens all 13 pages, opens a transaction with the keyboard and an exception, and fails on any
 browser console error or API response ≥ 400.
 
-## Latest results (2026-12-15, Phase 3)
+## Latest results (2026-12-16, Phase 4)
+
+- Backend: **78 passed** with MediaMTX v1.22.1, FFmpeg and the models; without a relay, 67 passed and 11 skipped
+- Frontend: `tsc --noEmit` clean; `next build` succeeds (16 routes)
+- E2E: `e2e/analytics.js` passed (3 synthetic recordings analysed, 3 line entries, person detections at 86%, deep link
+  selects the camera, motion search finds the periods). `e2e/investigations.js` passed with automatic face blurring
+  ticked. `e2e/smoke.js` passed.
+
+## Phase 3 results (2026-12-15)
 
 - Backend: **70 passed** with MediaMTX v1.22.1 and FFmpeg; without a relay, 59 passed and 11 skipped
 - Frontend: `tsc --noEmit` clean; `next build` succeeds (16 routes, including the public share page)
@@ -77,6 +99,7 @@ browser console error or API response ≥ 400.
 | `test_security.py` | Location permissions, cross-tenant 404s, CSRF, lockout + audit, camera credentials never returned, log redaction (incl. format args and access logs), audit scrubbing, webhook signatures/replay/dedupe, TOTP MFA, production secret guard |
 | `test_media.py` (real relay) | Recording indexed (UTC segments, ffprobe durations) and audio stripped, camera password never in relay-facing responses/logs, health online, live HLS proxy requires a token for that camera and rewrites playlists, playback window enforced + coverage, MP4 export + manifest (AT9), audio needs legal acknowledgement, disconnected camera → offline + notification (AT14), export across a recording gap, relay restart → paths restored and recording resumes, idempotent reconcile (AT15), retention deletes expired segment files but keeps held ones |
 | `test_media_units.py` | Segment file-name parsing, playlist token rewriting, RTSP credential encoding and URL rejection, relay config diffing |
+| `test_analytics.py` | Geometry and the line counter (entry and exit, expired tracks), trading hours incl. midnight spans, opt-in needs the acknowledgement, scope (404) and permissions, motion search only in the chosen region, a missing file is recorded and not retried, people counted with queue length and wait estimate and line entries, after-hours alert with a face-blurred thumbnail plus notification and retention, automatic face blurring in redaction (faces changed, rest unchanged, no audio) |
 | `test_reports_retention.py` | Daily exception report totals match the database; retention purges only expired, unheld data |
 
 ## Acceptance tests (brief §17)
@@ -107,6 +130,7 @@ Also required by the brief: timezone handling ✅, currency calculations ✅, ex
 
 - Frontend unit/component tests (only type-check + E2E smoke)
 - Docker Compose build/run, including the `bluenviron/mediamtx:1.22.1-ffmpeg` image (Docker is unavailable in the development container, see PROGRESS.md)
+- Analytics accuracy on real store footage (tests use a synthetic scene built from one photo)
 - Real IP cameras/NVRs (tests use FFmpeg publishers with H.264 + AAC as stand-ins)
 - Browsers other than Chromium; Safari's native-HLS path
 - Celery worker/beat in non-eager mode

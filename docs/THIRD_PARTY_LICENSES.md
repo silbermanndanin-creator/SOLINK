@@ -1,7 +1,7 @@
 # Third-party licences
 
 Licences below were read from installed package metadata (`importlib.metadata`, `package.json`, `license-checker`) on
-2026-12-15. Re-check when upgrading. No dependency is copyleft-incompatible with self-hosted use; LGPL items are noted.
+2026-12-15 (analytics packages and models on 2026-12-16). Re-check when upgrading. No dependency is copyleft-incompatible with self-hosted use; LGPL items are noted.
 
 ## Backend (Python, `backend/requirements.txt`)
 
@@ -23,6 +23,9 @@ Licences below were read from installed package metadata (`importlib.metadata`, 
 | httpx | 0.28.1 | BSD-3-Clause |
 | tzdata | 2026.6 | Apache-2.0 |
 | email-validator | 2.2.0 | Unlicense |
+| numpy | 2.5.5 | BSD-3-Clause (bundled parts: 0BSD, MIT, Zlib, CC0-1.0) |
+| onnxruntime (CPU) | 1.32.0 | MIT (package metadata) |
+| opencv-python-headless | 5.1.0.95 | Apache-2.0; the wheel bundles FFmpeg libraries under **LGPL-2.1+**, unmodified and dynamically loaded |
 | pytest (dev) | 8.3.4 | MIT |
 
 ## Frontend (npm, `frontend/package.json`, direct dependencies)
@@ -54,5 +57,17 @@ shadcn/ui (MIT); no shadcn source was vendored.
 | Valkey 8 (Redis-compatible broker/cache) | BSD-3-Clause | Used instead of Redis ≥ 7.4, which moved to RSALv2/SSPLv1/AGPLv3. The app speaks the Redis protocol, so either works. |
 | MediaMTX v1.22.1 | MIT | LICENSE read from the project repository at tag v1.22.1. Compose uses the upstream `bluenviron/mediamtx:1.22.1-ffmpeg` image; development tests used a binary built from that tag |
 | FFmpeg | LGPL-2.1+ (GPL when built with libx264, as in the relay image and Debian) | Invoked only as separate processes: Debian package in the API image (ffprobe, clip joining), Alpine package in the relay image (audio stripping, simulated streams via libx264). Not linked into StoreVision |
-| Frigate (optional, Phase 4) | MIT | Verified from the project repository; optional integration only |
-| ONNX Runtime (Phase 4) | MIT (unverified here: site unreachable) | Models must be checked individually — many detector weights (e.g. some YOLO releases) are AGPL-3.0 and are **not** acceptable without review |
+| Frigate (optional, not integrated yet) | MIT | Verified from the project repository; integration deferred |
+
+## Analytics models (Phase 4, downloaded at install time, not in the repository)
+
+`scripts/fetch-models.sh` downloads these and checks pinned SHA-256 hashes (URLs and hashes in `backend/app/services/vision.py`).
+
+| Model | Source | Licence | Use |
+|---|---|---|---|
+| YOLOX nano / tiny (default) / s, ONNX | Megvii-BaseDetection/YOLOX GitHub release 0.1.1rc0 | Apache-2.0 (code and released weights) | Anonymous person/vehicle boxes |
+| YuNet `face_detection_yunet_2023mar.onnx` | opencv/opencv_zoo | MIT | Face *detection* only, to blur faces in redactions and after-hours snapshots. No recognition, no embeddings |
+| `test_person.jpg` (OpenCV sample `messi5.jpg`) | opencv/opencv samples | Sample data, **test use only** | Backend tests and the analytics E2E; never shipped or bundled in images |
+
+The YOLOX weights were trained on COCO (annotations CC-BY-4.0; images under their own Flickr terms). The weights are
+released under Apache-2.0. Ultralytics YOLOv5/v8/11 weights were **not** used: they are AGPL-3.0.

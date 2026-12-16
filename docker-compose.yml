@@ -28,6 +28,9 @@ x-api-env: &api-env
   SV_MEDIA_RELAY_PLAYBACK_URL: http://mediamtx:9996
   SV_MEDIA_RELAY_PASSWORD: ${SV_MEDIA_RELAY_PASSWORD:?set SV_MEDIA_RELAY_PASSWORD}
   SV_RECORDINGS_DIR: /recordings
+  # On-premises analytics (opt-in per camera). Models are baked into the image at build time.
+  SV_ANALYTICS_DETECTOR: ${SV_ANALYTICS_DETECTOR:-yolox_tiny}
+  SV_ANALYTICS_SAMPLE_FPS: ${SV_ANALYTICS_SAMPLE_FPS:-2}
 
 services:
   db:

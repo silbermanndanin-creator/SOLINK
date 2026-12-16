@@ -12,6 +12,13 @@
 | Disk | 20 GB SSD | ~1.5–3 TB for 6 × 1080p H.264 at 2–4 Mbit/s for 30 days, plus 20 GB SSD for the DB |
 | OS | Linux with Docker Engine 24+ and Compose v2 | same, on the store LAN |
 
+Video analytics (optional, per camera) runs on the CPU in the worker. In development, one `yolox_tiny` inference took
+about 21 ms on one core; at 2 frames/s with motion gating, a camera needs a fraction of a core plus FFmpeg decoding.
+This has **not** been load-tested: as a starting estimate, budget one extra core per 3 analysed 1080p cameras and watch
+the *recordings waiting* count on the Cameras & zones tab. `SV_ANALYTICS_DETECTOR=yolox_nano` is lighter. The models (~40 MB) are downloaded and hash-checked at image
+build (`FETCH_MODELS=true` build arg); for an offline build, set it to `false` and copy the files into `SV_MODELS_DIR`
+from a machine that ran `scripts/fetch-models.sh`. Without models, analytics cannot be enabled; everything else works.
+
 ## Docker Compose (production)
 
 ```bash
