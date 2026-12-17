@@ -61,6 +61,11 @@ def main(argv=None) -> int:
     an.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
     ko = sub.add_parser("analytics-keep-only", help="keep video analytics on one camera (e.g. POS) and delete the rest")
     ko.add_argument("--camera", required=True, help="camera name, e.g. POS")
+    dz = sub.add_parser("drawer-zone", help="create or move a cash drawer zone from a box in a 1920x1080 frame")
+    dz.add_argument("--camera", required=True, help="camera name, e.g. POS")
+    dz.add_argument("--name", required=True, help="zone name, e.g. 'Far drawer'")
+    dz.add_argument("--box", required=True, metavar="X,Y,W,H", help="pixels in the frame scaled to 1920x1080")
+    dz.add_argument("--registers", required=True, help="tills this drawer serves, comma separated, e.g. 'POS 1,POS 2'")
     fm = sub.add_parser("fetch-models", help="download the pinned analytics models and verify their SHA-256")
     fm.add_argument("names", nargs="*", help="yolox_nano yolox_tiny yolox_s yunet test_image (default: yolox_tiny yunet)")
     fm.add_argument("--dir", default=None, help="target directory (default SV_MODELS_DIR)")
@@ -123,6 +128,19 @@ def main(argv=None) -> int:
                 raise SystemExit(str(exc))
             db.commit()
             print(json.dumps(r, indent=2))
+    elif a.cmd == "drawer-zone":
+        from app.services.vision import set_drawer_zone
+        try:
+            box = tuple(int(v) for v in a.box.split(","))
+            if len(box) != 4:
+                raise ValueError("--box needs four numbers: X,Y,W,H")
+            with SessionLocal() as db:
+                r = set_drawer_zone(db, camera_name=a.camera, name=a.name, box_1080=box,
+                                    register_names=[x for x in a.registers.split(",") if x.strip()])
+                db.commit()
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        print(json.dumps(r, indent=2))
     elif a.cmd == "fetch-models":
         from pathlib import Path
 

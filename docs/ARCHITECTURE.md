@@ -143,8 +143,10 @@ complete VideoSegment with start_at >= ack time ──▶ _claim() (SELECT … F
   ──▶ cash_drawer zones (experimental): the drawer crop (128 px wide, grey, plus a 30% margin whose median shift
         cancels lighting changes) is compared with a "shut" reference; ≥ 25% changed for 2+ samples → VideoEvent
         drawer_open (continues into the next segment if still open)
-  ──▶ rule R (source video_drawer): opening time − camera offset vs. POS events (completed, refunded, no_sale,
-        drawer_open) on the zone's register ± 120 s, once the POS has reported past the window → exception
+        or, when /data/models/drawer_model.pkl exists, the trained model's score on the zone box (144x128 RGB)
+  ──▶ rule R (source video_drawer): opening time − each till's camera offset vs. POS events (completed, refunded,
+        no_sale, drawer_open) on the zone's own tills ± 20 s, once the POS has reported past the window; a nearby
+        sale known to be non-cash leaves it flagged (not_cash) → exception
 ```
 
 - `/api/analytics/summary` turns samples into per-camera and per-zone series. The queue wait estimate uses Little's law:

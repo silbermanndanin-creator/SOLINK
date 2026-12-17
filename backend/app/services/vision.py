@@ -460,6 +460,91 @@ def changed_fraction(grey: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> flo
     return float((np.abs(a - b - shift)[mask] > REF_PIXEL_DELTA).mean())
 
 
+# Optional trained drawer model (data/models/drawer_model.pkl): three small numpy networks, averaged, that score a drawer
+# crop (the zone's box resized to 144x128 RGB) as open/shut. When present it replaces the shut-picture comparison.
+DRAWER_MODEL_FILE = "drawer_model.pkl"
+DRAWER_MODEL_W, DRAWER_MODEL_H = 144, 128
+DRAWER_MODEL_THRESHOLD = 0.5
+_drawer_model_cache: dict = {}
+_ALLOWED_PICKLE = {("numpy._core.multiarray", "_reconstruct"), ("numpy.core.multiarray", "_reconstruct"),
+                   ("numpy", "ndarray"), ("numpy", "dtype"), ("numpy._core.multiarray", "scalar"),
+                   ("numpy.core.multiarray", "scalar")}
+
+
+def load_drawer_model(path: Path | None = None) -> list | None:
+    """The trained drawer model, or None. Loaded with an unpickler that only builds numpy arrays, so a tampered file
+    cannot run code. The shapes are checked against the features below."""
+    import pickle
+    if path is None:  # the data volume survives image rebuilds; the image's models folder does not
+        candidates = [get_settings().data_dir / "models" / DRAWER_MODEL_FILE, get_settings().models_dir / DRAWER_MODEL_FILE]
+        path = next((p for p in candidates if p.is_file()), candidates[0])
+    if not path.is_file():
+        return None
+    key = (str(path), path.stat().st_mtime)
+    if key in _drawer_model_cache:
+        return _drawer_model_cache[key]
+
+    class _NumpyOnly(pickle.Unpickler):
+        def find_class(self, module, name):
+            if (module, name) in _ALLOWED_PICKLE:
+                return super().find_class(module, name)
+            raise pickle.UnpicklingError(f"{module}.{name} is not allowed in a drawer model")
+    with path.open("rb") as f:
+        models = _NumpyOnly(f).load()
+    n = 32 * 36 * 3 + 4 * 8 * 9
+    for mu, sd, (w1, b1, w2, b2) in models:
+        if mu.shape != (n,) or sd.shape != (n,) or w1.shape[0] != n or w1.shape[1] != b1.shape[0] or w2.shape != b1.shape:
+            raise AnalyticsUnavailable(f"{path.name} does not have the expected shape")
+    _drawer_model_cache.clear()
+    _drawer_model_cache[key] = models
+    return models
+
+
+def drawer_model_available() -> bool:
+    try:
+        return load_drawer_model() is not None
+    except Exception:
+        return False
+
+
+def drawer_features(img: np.ndarray) -> np.ndarray:
+    """Features of a 128x144 RGB drawer crop. Must stay identical to those the model was trained on."""
+    a = img.astype(np.float32) / 255.0
+    small = a.reshape(32, 4, 36, 4, 3).mean(axis=(1, 3))
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx, mn = a.max(-1), a.min(-1)
+    dark = (mx < 0.22).astype(np.float32)
+    gold = ((r > 0.28) & (g > 0.20) & (b < 0.75 * g) & (mx < 0.85)).astype(np.float32)
+    colour = ((mx - mn > 0.15) & (mx > 0.3)).astype(np.float32)
+    gy = np.abs(np.diff(a.mean(-1), axis=0, prepend=0)) + np.abs(np.diff(a.mean(-1), axis=1, prepend=0))
+    maps = [dark, gold, colour, (gy > 0.12).astype(np.float32)]
+    coarse = [m.reshape(8, 16, 9, 16).mean(axis=(1, 3)).ravel() for m in maps]
+    return np.concatenate([small.ravel(), np.concatenate(coarse) * 2])
+
+
+def drawer_model_score(models: list, frame: np.ndarray, poly: list[list[float]]) -> float:
+    """Probability that the drawer in the zone's box is open (frame is BGR, as decoded)."""
+    import cv2
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = _poly_px(poly, w, h)
+    crop = cv2.resize(frame[y1:y2, x1:x2], (DRAWER_MODEL_W, DRAWER_MODEL_H), interpolation=cv2.INTER_AREA)
+    x = drawer_features(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))[None, :]
+    out = []
+    for mu, sd, (w1, b1, w2, b2) in models:
+        hid = np.maximum((x - mu) / sd @ w1 + b1, 0)
+        out.append(1 / (1 + np.exp(-np.clip(hid @ w2 + b2, -30, 30))))
+    return float(np.mean(out))
+
+
+def drawer_registers(config: dict | None) -> list[int]:
+    """The tills a cash drawer zone serves (older zones stored one register_id)."""
+    c = config or {}
+    ids = list(c.get("register_ids") or [])
+    if c.get("register_id") and c["register_id"] not in ids:
+        ids.append(c["register_id"])
+    return ids
+
+
 @dataclass
 class DrawerOpening:
     start: float
@@ -565,7 +650,7 @@ def _zone_dict(z: CameraZone) -> dict:
 
 def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings: dict, loc: Location | None,
                  detector: Detector | None, faces: FaceDetector | None = None, thumb_dir: Path | None = None,
-                 open_drawers: set[int] | None = None) -> dict:
+                 open_drawers: set[int] | None = None, drawer_model: list | None = None) -> dict:
     """Pure analysis of one recording. Returns motion grid, per-minute buckets and presence episodes."""
     import cv2
     fps = get_settings().analytics_sample_fps
@@ -575,8 +660,10 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
              for z in zones if z["type"] == "counting_line" and len(z["polygon"]) == 2}
     ah_zones = [zid for zid, z in polys.items() if z["type"] == "after_hours"]
     drawers = {z["id"]: z for z in zones if z["type"] == "cash_drawer" and len(z["polygon"]) >= 3
-               and z.get("reference") is not None}
-    drawer_watchers = {zid: DrawerWatcher(zid in (open_drawers or set())) for zid in drawers}
+               and (drawer_model is not None or z.get("reference") is not None)}
+    drawer_watchers = {zid: DrawerWatcher(zid in (open_drawers or set()),
+                                          threshold=DRAWER_MODEL_THRESHOLD if drawer_model is not None else None)
+                       for zid in drawers}
     counter = LineCounter(lines)
     motion = MotionGrid()
     grids: list[np.ndarray] = []
@@ -616,8 +703,11 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
         people = [d for d in dets if d.kind == "person" and settings["detect_people"]]
         vehicles = [d for d in dets if d.kind == "vehicle"]
         for zid, z in drawers.items():
-            grey, mask = zone_crop(frame, z["polygon"])
-            drawer_watchers[zid].update(t, changed_fraction(grey, z["reference"], mask))
+            if drawer_model is not None:
+                drawer_watchers[zid].update(t, drawer_model_score(drawer_model, frame, z["polygon"]))
+            else:
+                grey, mask = zone_crop(frame, z["polygon"])
+                drawer_watchers[zid].update(t, changed_fraction(grey, z["reference"], mask))
         if people:
             last_people_t = t
         pconf = max((d.conf for d in people), default=0.0)
@@ -654,7 +744,8 @@ def analyse_file(path: Path, *, start_at: datetime, zones: list[dict], settings:
     last_t = offsets[-1] / 1000 if offsets else 0.0
     return {"offsets_ms": offsets, "grid": grid, "buckets": acc.buckets, "episodes": acc.episodes,
             "frames": len(offsets), "detector": detector.name if detector else None,
-            "drawers": {zid: w.finish(last_t) for zid, w in drawer_watchers.items()}}
+            "drawers": {zid: w.finish(last_t) for zid, w in drawer_watchers.items()},
+            "drawer_method": "model" if drawer_model is not None else "shut_picture"}
 
 
 def reference_path(cam: Camera, zone_id: int) -> Path:
@@ -752,6 +843,7 @@ def _store(db: Session, seg: VideoSegment, cam: Camera, res: dict) -> dict:
             db.add(VideoEvent(organisation_id=seg.organisation_id, camera_id=cam.id, zone_id=zid, segment_id=seg.id,
                               event_type="drawer_open", start_at=start, end_at=end, confidence=None,
                               details={"still_open": o.still_open, "max_changed": round(o.max_changed, 3),
+                                       "method": res.get("drawer_method"),
                                        "experimental": True, "analysis_version": ANALYSIS_VERSION}))
             events += 1
     db.flush()
@@ -793,10 +885,17 @@ def analyse_segment(db: Session, seg: VideoSegment) -> dict:
     zones = [_zone_dict(z) for z in db.scalars(select(CameraZone).where(CameraZone.camera_id == cam.id,
                                                                         CameraZone.enabled.is_(True)))]
     open_drawers = set()
+    drawer_model = None
+    if any(z["type"] == "cash_drawer" for z in zones):
+        try:
+            drawer_model = load_drawer_model()
+        except Exception as exc:  # a broken model file must not stop the shut-picture check
+            log.warning("drawer model not used: %s", exc)
     for z in zones:
         if z["type"] == "cash_drawer":
             z["reference"] = load_reference(z["config"].get("reference"))
-            if z["reference"] is not None and _open_drawer_event(db, cam.id, z["id"], seg.start_at) is not None:
+            if (z["reference"] is not None or drawer_model is not None) and \
+                    _open_drawer_event(db, cam.id, z["id"], seg.start_at) is not None:
                 open_drawers.add(z["id"])
     detector = None
     if settings["detect_people"] or settings["detect_vehicles"]:
@@ -812,7 +911,8 @@ def analyse_segment(db: Session, seg: VideoSegment) -> dict:
         pass
     thumb_dir = get_settings().data_dir.resolve() / "analytics" / str(cam.organisation_id) / str(cam.id)
     res = analyse_file(Path(seg.file_path), start_at=seg.start_at, zones=zones, settings=settings, loc=loc,
-                       detector=detector, faces=faces, thumb_dir=thumb_dir, open_drawers=open_drawers)
+                       detector=detector, faces=faces, thumb_dir=thumb_dir, open_drawers=open_drawers,
+                       drawer_model=drawer_model)
     return _store(db, seg, cam, res)
 
 
@@ -915,3 +1015,43 @@ def keep_analytics_only(db: Session, camera_name: str, org_id: int | None = None
     left = db.scalar(select(func.count()).select_from(CameraZone).where(CameraZone.camera_id.in_(keep_ids)))
     return {"kept": [c.name for c in keep], "analytics_turned_off": turned_off, "zones_deleted": len(drop),
             "detections_deleted": n_events, "count_rows_deleted": n_samples, "drawer_zones_left": left}
+
+
+def set_drawer_zone(db: Session, *, camera_name: str, name: str, box_1080: tuple[int, int, int, int],
+                    register_names: list[str], org_id: int | None = None) -> dict:
+    """Create (or move) a cash drawer zone from a box given in pixels of the frame scaled to 1920x1080 (x, y, w, h), so
+    it matches crops worked out by hand or a trained drawer model exactly. Replaces a zone of the same name."""
+    from app.models import Register
+    from app.services.audit import audit
+    q = select(Camera).where(Camera.is_demo.is_(False), Camera.name.ilike(camera_name.strip()))
+    cams = list(db.scalars(q.where(Camera.organisation_id == org_id) if org_id is not None else q))
+    if len(cams) != 1:
+        raise ValueError(f"expected one camera named {camera_name!r}, found {len(cams)}")
+    cam = cams[0]
+    x, y, w, h = box_1080
+    if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1920 or y + h > 1080:
+        raise ValueError("the box must lie inside a 1920x1080 frame")
+    regs = []
+    for rn in register_names:
+        r = db.scalar(select(Register).where(Register.location_id == cam.location_id,
+                                             (Register.name.ilike(rn.strip())) | (Register.code.ilike(rn.strip()))))
+        if r is None:
+            raise ValueError(f"no register {rn!r} at this camera's location")
+        regs.append(r.id)
+    poly = [[round(x / 1920, 4), round(y / 1080, 4)], [round((x + w) / 1920, 4), round(y / 1080, 4)],
+            [round((x + w) / 1920, 4), round((y + h) / 1080, 4)], [round(x / 1920, 4), round((y + h) / 1080, 4)]]
+    z = db.scalar(select(CameraZone).where(CameraZone.camera_id == cam.id, CameraZone.name == name))
+    if z is not None and (z.config or {}).get("reference") and z.polygon != poly:
+        Path(z.config["reference"]).unlink(missing_ok=True)
+    keep = {k: v for k, v in ((z.config or {}) if z is not None and z.polygon == poly else {}).items()
+            if k in ("reference", "reference_at")}
+    if z is None:
+        z = CameraZone(camera_id=cam.id, name=name, zone_type="cash_drawer", polygon=poly, config={}, enabled=True)
+        db.add(z)
+    z.zone_type, z.polygon, z.enabled = "cash_drawer", poly, True
+    z.config = {"register_ids": sorted(set(regs)), **keep}
+    db.flush()
+    audit(db, action="analytics.zone_set_cli", org_id=cam.organisation_id, entity_type="camera", entity_id=cam.id,
+          details={"zone_id": z.id, "name": name, "type": "cash_drawer", "registers": register_names})
+    return {"zone_id": z.id, "camera": cam.name, "name": name, "polygon": poly, "register_ids": z.config["register_ids"],
+            "analytics_enabled": cam.analytics_enabled, "drawer_model": drawer_model_available()}

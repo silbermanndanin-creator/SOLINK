@@ -138,7 +138,8 @@ class ZoneIn(BaseModel):
     zone_type: str
     polygon: list[list[float]] = Field(min_length=2, max_length=20)
     in_side: str | None = Field(default=None, pattern="^(left|right)$")
-    register_id: int | None = None  # cash_drawer: whose drawer it is
+    register_ids: list[int] = Field(default_factory=list, max_length=10)  # cash_drawer: the tills this drawer serves
+    register_id: int | None = None  # older clients: a single till
     enabled: bool = True
 
     @field_validator("zone_type")
@@ -161,18 +162,21 @@ class ZoneIn(BaseModel):
             raise HTTPException(422, "a counting line has exactly two points")
         if self.zone_type != "counting_line" and len(self.polygon) < 3:
             raise HTTPException(422, "an area needs at least three points")
+        if self.register_id is not None and self.register_id not in self.register_ids:
+            self.register_ids = [*self.register_ids, self.register_id]
         if self.zone_type != "cash_drawer":
-            self.register_id = None
+            self.register_ids = []
 
 
 def _zone_config(db: Session, cam: Camera, body: ZoneIn) -> dict:
     if body.zone_type == "counting_line":
         return {"in_side": body.in_side or "right"}
-    if body.zone_type == "cash_drawer" and body.register_id is not None:
-        reg = db.get(Register, body.register_id)
-        if reg is None or reg.location_id != cam.location_id:
-            raise HTTPException(422, "register not found at this camera's location")
-        return {"register_id": reg.id}
+    if body.zone_type == "cash_drawer" and body.register_ids:
+        for rid in body.register_ids:
+            reg = db.get(Register, rid)
+            if reg is None or reg.location_id != cam.location_id:
+                raise HTTPException(422, "register not found at this camera's location")
+        return {"register_ids": sorted(set(body.register_ids))}
     return {}
 
 
@@ -491,15 +495,18 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
                                 .where(Camera.location_id == loc.id, VideoEvent.start_at >= start, VideoEvent.start_at < end)
                                 .group_by(VideoEvent.event_type)).all())
     drawers = []
+    model_ok = vision.drawer_model_available()
     for z in sorted((z for z in zones.values() if z.zone_type == "cash_drawer"), key=lambda z: z.id):
         evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "drawer_open",
                                                        VideoEvent.start_at >= start, VideoEvent.start_at < end)))
-        reg = db.get(Register, (z.config or {}).get("register_id")) if (z.config or {}).get("register_id") else None
+        regs = [r for r in (db.get(Register, i) for i in vision.drawer_registers(z.config)) if r is not None]
         drawers.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
-                        "register_name": reg.name if reg else None,
+                        "register_name": ", ".join(r.name for r in regs) or None,
+                        "uses_model": model_ok,
                         "marked_shut_at": (z.config or {}).get("reference_at"), "openings": len(evs),
+                        "ready": bool((z.config or {}).get("reference_at")) or model_ok,
                         "matched_to_sale": sum((e.details or {}).get("pos_check") == "sale" for e in evs),
-                        "flagged": sum((e.details or {}).get("pos_check") == "flagged" for e in evs),
+                        "flagged": sum((e.details or {}).get("pos_check") in ("flagged", "not_cash") for e in evs),
                         "waiting_for_pos": sum((e.details or {}).get("pos_check") is None for e in evs)})
     audit(db, action="analytics.summary_viewed", org_id=scope.org_id, user_id=scope.user.id, entity_type="location",
           entity_id=loc.id, ip=scope.ip, details={"date": date_.isoformat()})

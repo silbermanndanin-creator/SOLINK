@@ -7810,6 +7810,14 @@
       ],
       "title": "In Side"
      },
+     "register_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "title": "Register Ids"
+     },
      "register_id": {
       "anyOf": [
        {

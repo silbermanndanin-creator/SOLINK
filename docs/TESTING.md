@@ -55,7 +55,9 @@ cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/analytics.js /tmp/sv-s
 **Cash drawer tests** in `test_drawer.py` (FFmpeg only, no models): the opening state machine (blips ignored, short dips
 don't split, carry-over), lighting changes ignored, and a synthetic POS-camera video with two openings: nothing is
 judged until the POS reports past them, then the one with a sale is matched and the other flagged once (register clock
-offset applied; the exception's footage seeks to the opening). Also `analytics-keep-only`.
+offset applied; the exception's footage seeks to the opening). Matching uses only the drawer's own tills and only
+cash (or unknown-payment) sales within 20 s; the trained-model loader refuses anything but numpy arrays. Also
+`analytics-keep-only` and `drawer-zone`.
 
 **Analytics tests** in `test_analytics.py`: the opt-in, scope, motion and failure tests need only FFmpeg; the counting,
 after-hours and face-blur tests skip unless the models and the test image are in `backend/data/models` (or
