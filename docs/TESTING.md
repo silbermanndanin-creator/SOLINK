@@ -52,18 +52,10 @@ link needs the relay configured; the rest does not.
 cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/analytics.js /tmp/sv-shots
 ```
 
-Dirty-table end-to-end check (same models): `e2e/tables_fixture.py` adds recordings of a synthetic table; the test turns
-analytics on, outlines the table, presses **Mark clean**, analyses a table left with a cup at 15 s and cleared at 60–66 s
-(over two recordings), then checks the Tables card (left 1, cleared 1, 0.9 min) and the detections filter. Passed.
-
-```bash
-cd frontend && SV_BASE_URL=http://localhost:3000 node e2e/tables.js /tmp/sv-shots
-```
-
-**Table tests** in `test_tables.py`: the state machine (left, cleared, reoccupied, brief mess ignored, carry-over),
-lighting changes ignored, and (with models) Mark clean refused while someone is at the table, one episode across two
-recordings timed within seconds, the summary, and the clean picture dropped when the zone moves. **Bin tests**: the
-bin watcher (overflow, tidied, bag changes) and a synthetic bin video with one overflow and one bag change.
+**Cash drawer tests** in `test_drawer.py` (FFmpeg only, no models): the opening state machine (blips ignored, short dips
+don't split, carry-over), lighting changes ignored, and a synthetic POS-camera video with two openings: nothing is
+judged until the POS reports past them, then the one with a sale is matched and the other flagged once (register clock
+offset applied; the exception's footage seeks to the opening). Also `analytics-keep-only`.
 
 **Analytics tests** in `test_analytics.py`: the opt-in, scope, motion and failure tests need only FFmpeg; the counting,
 after-hours and face-blur tests skip unless the models and the test image are in `backend/data/models` (or

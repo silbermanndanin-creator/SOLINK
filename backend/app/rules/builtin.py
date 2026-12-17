@@ -86,4 +86,10 @@ BUILTIN_RULES: list[dict] = [
      "definition": {"event_types": ["deleted", "voided"],
                     "aggregate": {"group_by": "register_id", "window_minutes": 60, "min_count": 3},
                     "requires": ["deletion_events"]}},
+    {"code": "R_DRAWER_OPEN_NO_SALE", "name": "Cash drawer opened with no sale", "severity": "medium",
+     "description": "The POS camera saw a register's cash drawer open, but no sale, refund or no-sale was recorded on that "
+                    "register within 2 minutes. Needs a cash drawer zone on the POS camera (Video Analytics). Checked "
+                    "once POS sales after the opening have been imported. The drawer may have been opened for change "
+                    "or a cash-up, or the camera may have misread it: check the footage.",
+     "definition": {"source": "video_drawer", "drawer": {"window_seconds": 120}}},
 ]

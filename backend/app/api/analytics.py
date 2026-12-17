@@ -21,7 +21,8 @@ from app.api.deps import Scope, require
 from app.api.serializers import iso
 from app.core.db import get_db
 from app.core.timeutil import utcnow
-from app.models import (AnalyticsSample, Camera, CameraZone, Location, MotionIndex, RegisterCameraMapping, Transaction,
+from app.models import (AnalyticsSample, Camera, CameraZone, Location, MotionIndex, Register, RegisterCameraMapping,
+                        Transaction,
                         User, VideoEvent, VideoSegment)
 from app.services import vision
 from app.services.analytics import SALE_STATUSES
@@ -137,6 +138,7 @@ class ZoneIn(BaseModel):
     zone_type: str
     polygon: list[list[float]] = Field(min_length=2, max_length=20)
     in_side: str | None = Field(default=None, pattern="^(left|right)$")
+    register_id: int | None = None  # cash_drawer: whose drawer it is
     enabled: bool = True
 
     @field_validator("zone_type")
@@ -159,6 +161,19 @@ class ZoneIn(BaseModel):
             raise HTTPException(422, "a counting line has exactly two points")
         if self.zone_type != "counting_line" and len(self.polygon) < 3:
             raise HTTPException(422, "an area needs at least three points")
+        if self.zone_type != "cash_drawer":
+            self.register_id = None
+
+
+def _zone_config(db: Session, cam: Camera, body: ZoneIn) -> dict:
+    if body.zone_type == "counting_line":
+        return {"in_side": body.in_side or "right"}
+    if body.zone_type == "cash_drawer" and body.register_id is not None:
+        reg = db.get(Register, body.register_id)
+        if reg is None or reg.location_id != cam.location_id:
+            raise HTTPException(422, "register not found at this camera's location")
+        return {"register_id": reg.id}
+    return {}
 
 
 @router.get("/cameras/{camera_id}/zones")
@@ -174,7 +189,7 @@ def create_zone(camera_id: int, body: ZoneIn, scope: Scope = Depends(require("an
     if db.scalar(select(func.count()).select_from(CameraZone).where(CameraZone.camera_id == cam.id)) >= 20:
         raise HTTPException(409, "a camera can have at most 20 zones")
     z = CameraZone(camera_id=cam.id, name=body.name.strip(), zone_type=body.zone_type, polygon=body.polygon,
-                   config={"in_side": body.in_side or "right"} if body.zone_type == "counting_line" else {},
+                   config=_zone_config(db, cam, body),
                    enabled=body.enabled)
     db.add(z)
     db.flush()
@@ -188,12 +203,13 @@ def create_zone(camera_id: int, body: ZoneIn, scope: Scope = Depends(require("an
 def update_zone(zone_id: int, body: ZoneIn, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
     z, cam = _zone(db, scope, zone_id)
     body.check()
-    keep = body.zone_type in ("table", "bin") and z.zone_type == body.zone_type and body.polygon == z.polygon
+    keep = body.zone_type == "cash_drawer" and z.zone_type == body.zone_type and body.polygon == z.polygon
     old = dict(z.config or {})
+    cfg = _zone_config(db, cam, body)
     z.name, z.zone_type, z.polygon, z.enabled = body.name.strip(), body.zone_type, body.polygon, body.enabled
-    z.config = {"in_side": body.in_side or "right"} if body.zone_type == "counting_line" else {}
-    if keep:  # the clean picture only fits the same outline: a moved table zone must be marked clean again
-        z.config = {k: old[k] for k in ("reference", "reference_at") if k in old}
+    z.config = cfg
+    if keep:  # the shut picture only fits the same outline: a moved drawer zone must be marked shut again
+        z.config = {**cfg, **{k: old[k] for k in ("reference", "reference_at") if k in old}}
     elif old.get("reference"):
         Path(old["reference"]).unlink(missing_ok=True)
     audit(db, action="analytics.zone_updated", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
@@ -236,37 +252,28 @@ def snapshot(camera_id: int, scope: Scope = Depends(require("analytics.view")), 
                                                                "X-Frame-Time": iso(seg.start_at) or ""})
 
 
-@router.post("/zones/{zone_id}/mark-clean")
-def mark_table_clean(zone_id: int, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
-    """Save how a table looks clean, from the camera's most recent recording. Only the table area is kept, as a small
-    grey picture, and only when nobody is at the table."""
+@router.post("/zones/{zone_id}/mark-shut")
+def mark_drawer_shut(zone_id: int, scope: Scope = Depends(require("analytics.manage")), db: Session = Depends(get_db)):
+    """Save how the cash drawer looks shut, from the camera's most recent recording. Only the drawer area is kept, as a
+    small grey picture."""
     import cv2
     scope.require("video.view")
     z, cam = _zone(db, scope, zone_id)
-    if z.zone_type not in ("table", "bin"):
-        raise HTTPException(422, "only table and bin zones have a clean picture")
+    if z.zone_type != "cash_drawer":
+        raise HTTPException(422, "only cash drawer zones have a shut picture")
     seg = db.scalar(select(VideoSegment).where(VideoSegment.camera_id == cam.id, VideoSegment.complete.is_(True))
                     .order_by(VideoSegment.end_at.desc()).limit(1))
     if seg is None or not Path(seg.file_path).is_file():
         raise HTTPException(404, "no recording available for this camera yet")
-    try:
-        detector = vision.get_detector()
-    except vision.AnalyticsUnavailable as exc:
-        raise HTTPException(409, f"the person detector is needed for table timing: {exc}") from exc
     frame = vision.latest_frame(Path(seg.file_path))
     if frame is None:
         raise HTTPException(502, "could not read a frame from the recording")
-    people = [d for d in detector.detect(frame, vision.camera_settings(cam)["min_confidence"], vehicles=False)
-              if d.kind == "person"]
-    if vision.person_at_table(people, z.polygon):
-        raise HTTPException(409, f"someone is at this {'table' if z.zone_type == 'table' else 'bin'} in the latest "
-                                 "recording; try again when nobody is there")
-    grey, _ = vision.table_crop(frame, z.polygon)
-    path = vision.table_reference_path(cam, z.id)
+    grey, _ = vision.zone_crop(frame, z.polygon)
+    path = vision.reference_path(cam, z.id)
     path.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(path), grey)
     z.config = {**(z.config or {}), "reference": str(path), "reference_at": iso(seg.end_at)}
-    audit(db, action="analytics.table_marked_clean", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
+    audit(db, action="analytics.drawer_marked_shut", org_id=scope.org_id, user_id=scope.user.id, entity_type="camera",
           entity_id=cam.id, ip=scope.ip, details={"zone_id": z.id, "frame_time": iso(seg.end_at)})
     db.commit()
     return zone_out(z)
@@ -332,8 +339,7 @@ def motion_search(body: MotionSearchIn, scope: Scope = Depends(require("analytic
 
 EVENT_LABEL = {"person": "Possible person", "vehicle": "Possible vehicle",
                "after_hours_person": "Possible person outside trading hours",
-               "table_dirty": "Table not cleared (experimental)",
-               "bin_overflow": "Bin area not tidy (experimental)", "bin_service": "Likely bin bag change (experimental)"}
+               "drawer_open": "Cash drawer opened (experimental)"}
 
 
 def event_out(ev: VideoEvent, cam: Camera, zone_names: dict[int, str], names: dict[int, str]) -> dict:
@@ -484,52 +490,29 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
     ev_counts = dict(db.execute(select(VideoEvent.event_type, func.count()).join(Camera, Camera.id == VideoEvent.camera_id)
                                 .where(Camera.location_id == loc.id, VideoEvent.start_at >= start, VideoEvent.start_at < end)
                                 .group_by(VideoEvent.event_type)).all())
-    tables = []
-    for z in sorted((z for z in zones.values() if z.zone_type == "table"), key=lambda z: z.id):
-        evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "table_dirty",
-                                                       VideoEvent.start_at >= start, VideoEvent.start_at < end)
-                              .order_by(VideoEvent.start_at)))
-        cleared = [(e.end_at - e.start_at).total_seconds() / 60 for e in evs if (e.details or {}).get("outcome") == "cleared"]
-        still = next((e for e in reversed(evs) if (e.details or {}).get("outcome") == "open"), None)
-        tables.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
-                       "marked_clean_at": (z.config or {}).get("reference_at"), "times_left": len(evs),
-                       "cleared": len(cleared), "reoccupied": sum((e.details or {}).get("outcome") == "reoccupied" for e in evs),
-                       "avg_minutes_to_clear": round(sum(cleared) / len(cleared), 1) if cleared else None,
-                       "longest_minutes": round(max(cleared), 1) if cleared else None,
-                       "not_clear_since": iso(still.start_at) if still else None})
-    bins = []
-    for z in sorted((z for z in zones.values() if z.zone_type == "bin"), key=lambda z: z.id):
-        evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "bin_overflow",
-                                                       VideoEvent.start_at >= start, VideoEvent.start_at < end)
-                              .order_by(VideoEvent.start_at)))
-        tidied = [(e.end_at - e.start_at).total_seconds() / 60 for e in evs if (e.details or {}).get("outcome") == "tidied"]
-        still = next((e for e in reversed(evs) if (e.details or {}).get("outcome") == "open"), None)
-        changes = db.scalar(select(func.count()).select_from(VideoEvent).where(
-            VideoEvent.zone_id == z.id, VideoEvent.event_type == "bin_service", VideoEvent.start_at >= start,
-            VideoEvent.start_at < end))
-        last = db.scalar(select(func.max(VideoEvent.start_at)).where(VideoEvent.zone_id == z.id,
-                                                                     VideoEvent.event_type == "bin_service",
-                                                                     VideoEvent.start_at < end))
-        bins.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
-                     "marked_clean_at": (z.config or {}).get("reference_at"), "times_overflowing": len(evs),
-                     "avg_minutes_to_tidy": round(sum(tidied) / len(tidied), 1) if tidied else None,
-                     "longest_minutes": round(max(tidied), 1) if tidied else None,
-                     "not_tidy_since": iso(still.start_at) if still else None,
-                     "bag_changes": changes, "last_bag_change": iso(last)})
+    drawers = []
+    for z in sorted((z for z in zones.values() if z.zone_type == "cash_drawer"), key=lambda z: z.id):
+        evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "drawer_open",
+                                                       VideoEvent.start_at >= start, VideoEvent.start_at < end)))
+        reg = db.get(Register, (z.config or {}).get("register_id")) if (z.config or {}).get("register_id") else None
+        drawers.append({"zone_id": z.id, "zone_name": z.name, "camera_name": cams[z.camera_id].name,
+                        "register_name": reg.name if reg else None,
+                        "marked_shut_at": (z.config or {}).get("reference_at"), "openings": len(evs),
+                        "matched_to_sale": sum((e.details or {}).get("pos_check") == "sale" for e in evs),
+                        "flagged": sum((e.details or {}).get("pos_check") == "flagged" for e in evs),
+                        "waiting_for_pos": sum((e.details or {}).get("pos_check") is None for e in evs)})
     audit(db, action="analytics.summary_viewed", org_id=scope.org_id, user_id=scope.user.id, entity_type="location",
           entity_id=loc.id, ip=scope.ip, details={"date": date_.isoformat()})
     db.commit()
     return {"location": {"id": loc.id, "name": loc.name, "timezone": loc.timezone}, "date": date_.isoformat(),
-            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts, "tables": tables, "bins": bins,
+            "bucket_minutes": bucket_minutes, "series": out_series, "events": ev_counts, "drawers": drawers,
             "notes": ["Counts are anonymous estimates from an automatic detector and can be wrong.",
                       "Estimated wait uses Little's law: average queue length divided by completed transactions per "
                       "minute (at registers mapped to the camera, else the whole store). It is a rough guide only. "
                       "Online and delivery orders are counted as served too, so the estimate reads low.",
-                      "Table timing is experimental: it compares each table with a picture of it clean, while nobody is at "
-                      "it. Moved chairs, lighting changes or a different tablecloth can look like a table not cleared; "
-                      "mark the table clean again when that happens.",
-                      "Bin checks are experimental: a lidded bin's fill level can't be seen, only rubbish on or around it "
-                      "or the lid pushed open. A bag change is counted when someone stays at the bin for 30 seconds or more."]}
+                      "Cash drawer checks are experimental: an opening is a large change from the picture of the "
+                      "drawer shut. Hands or objects over the drawer can look like an opening; mark it shut again if "
+                      "the camera or lighting changes."]}
 
 
 @router.post("/run")

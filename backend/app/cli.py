@@ -59,6 +59,8 @@ def main(argv=None) -> int:
     m.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
     an = sub.add_parser("analytics-run", help="analyse new recordings of cameras with analytics enabled")
     an.add_argument("--loop", type=int, default=0, metavar="SECONDS", help="repeat every SECONDS (no Celery beat)")
+    ko = sub.add_parser("analytics-keep-only", help="keep video analytics on one camera (e.g. POS) and delete the rest")
+    ko.add_argument("--camera", required=True, help="camera name, e.g. POS")
     fm = sub.add_parser("fetch-models", help="download the pinned analytics models and verify their SHA-256")
     fm.add_argument("names", nargs="*", help="yolox_nano yolox_tiny yolox_s yunet test_image (default: yolox_tiny yunet)")
     fm.add_argument("--dir", default=None, help="target directory (default SV_MODELS_DIR)")
@@ -112,6 +114,15 @@ def main(argv=None) -> int:
             if a.loop <= 0:
                 break
             time.sleep(a.loop)
+    elif a.cmd == "analytics-keep-only":
+        from app.services.vision import keep_analytics_only
+        with SessionLocal() as db:
+            try:
+                r = keep_analytics_only(db, a.camera)
+            except ValueError as exc:
+                raise SystemExit(str(exc))
+            db.commit()
+            print(json.dumps(r, indent=2))
     elif a.cmd == "fetch-models":
         from pathlib import Path
 
