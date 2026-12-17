@@ -8,29 +8,26 @@ _Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
 *Pending real-world information*) and the deferred items in ROADMAP.md. Branch: `claude/happy-cannon-5psyxz`. Phases 1–3
 merged in PRs #1–#3.
 
-### Dirty-table timing (experimental) — implemented and tested
-- Asked for at the store: staff movement through the rear door, customer wait time, line length at peak, how long
-  tables stay dirty, bin overflow. Line length (queue areas) and wait time (Little's law with POS transactions) already
-  existed. Per-person time away through the rear door was declined: it needs following an identifiable employee
-  (excluded: no identity tracking or per-person scores); the owner chose to skip the rear door.
-- New zone type **table**: outline the table top, press **Mark clean** (saves a small grey crop of the table from the
-  latest recording; refused if someone is at it). Analysis compares the table with that picture only while no person
-  overlaps it, and records how long it stays not clean after people leave (`table_dirty` events: cleared, reoccupied or
-  still open). Overview shows a Tables card (times left, cleared, average and longest time to clear, reoccupied first,
-  "not cleared since"). Nothing about people is stored.
-- Known limits: moved chairs, tablecloths and lighting changes can read as not clean (re-mark clean); the wait estimate
-  counts online orders as served (reads low). Not yet tried on the store's real dining footage.
-- Tests: `test_tables.py` (3), `e2e/tables.js` passed; full backend suite 109 passed.
-
-### Bin check (experimental) — implemented and tested
-- New zone type **bin**: outline the bin lid plus a little floor around it, press **Mark tidy** with a fresh bag in, the
-  lid shut and nobody there. Same comparison as tables: while nobody stands at the bin, a picture that differs from the
-  tidy one for ≥ 3 min is a `bin_overflow` event (tidied or still open). A person standing over the bin (≥ 25% of its
-  outline) for ≥ 30 s is a `bin_service` event ("likely bag change"). Overview shows a Bins card (times not tidy,
-  average and longest time to tidy, not tidy since, likely bag changes, last one). Nothing about people is stored.
-- Limits: a bin that fills without spilling over or lifting the lid may never look different; a long chat beside the
-  bin reads as a bag change. Not yet tried on the store's real footage.
-- Tests: `test_tables.py` +2 (watcher, synthetic bin video with overflow and a bag change).
+### Cash drawer check on the POS camera (experimental) — implemented and tested
+- Owner's direction (17 Dec 2026): analyse only the POS camera, compare it with transactions (cash drawer openings)
+  and flag anything suspicious for review; nothing in the dining room. The dirty-table and bin checks (PRs #19, #20)
+  were removed from the code; queue, counting, occupancy and after-hours zone types remain but are unused at the store.
+- New zone type **cash_drawer** (with an optional register): outline the drawer on the POS camera and press
+  **Mark shut**. Analysis compares the drawer (plus a 30% margin of counter, used to cancel lighting changes) with
+  the shut picture; 2+ samples (≈1 s) mostly changed is a `drawer_open` VideoEvent, shut again for 2 s ends it.
+  Needs no person detector.
+- Built-in rule **R_DRAWER_OPEN_NO_SALE**: an opening with no sale, refund or no-sale on that register within 2 minutes
+  (register clock calibration and camera offset applied) becomes an exception for review and a notification. Openings
+  are only judged once the POS has reported a sale later than the window (hourly reports), so late reports never
+  cause flags; each opening is judged once (`details.pos_check` = sale | flagged). Runs after each analysis pass and
+  after each POS import. The exception's footage opens at the drawer opening.
+- `python -m app.cli analytics-keep-only --camera POS` turns analytics off on every other camera and deletes their
+  zones, detections, counts and motion index (and non-drawer zones on the kept camera). Recordings are untouched.
+- Limits: hands or objects over the drawer can look like an opening (the rule then still needs no sale nearby to
+  flag). Card sales don't open the drawer but Lightspeed's reports don't say cash vs card, so any sale counts as an
+  explanation. A drawer opened for change or a cash-up after the last sale is flagged once the next day's sales
+  arrive. Not yet tried on the store's real footage.
+- Tests: `test_drawer.py` (4); full suite below.
 
 ### Overview: cash, card and discounts
 - Lightspeed's Sales Feed and Deleted Orders reports have no payment method or discount columns, so those cards showed

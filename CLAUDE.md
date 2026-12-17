@@ -8,7 +8,7 @@ Current state and next steps live in **docs/PROGRESS.md** — read it first and 
   - `app/pos/` canonical events, CSV mapping (`mapping.py`), ingestion/projection (`ingest.py`), adapters, importer;
     `lightspeed.py` preset for the business's POS (Lightspeed O-Series Sales Feed + Deleted Orders CSV reports, no API)
     received by upload, a watched folder, or a mailbox (`EmailInboxAdapter`: IMAP, read-only, scheduled report emails)
-  - `app/rules/` rule schema (strict pydantic), built-in rules A–O, evaluation engine
+  - `app/rules/` rule schema (strict pydantic), built-in rules A–R, evaluation engine
   - `app/services/` playback sync, media relay (`media.py`: MediaMTX paths, segment index, health), analytics, notifications, reports, retention, audit
   - `app/seed/` demo simulator (`simulator.py`) and demo org (`demo.py`)
   - `app/api/media.py` video sessions/tokens, HLS + playback proxy, clip export + manifest

@@ -107,7 +107,10 @@ def get_exception(exc_id: int, scope: Scope = Depends(require("exceptions.view")
         video = resolve_for_event(db, register_id=ev.register_id, source_time=ev.source_event_time,
                                   time_ambiguous=ev.time_ambiguous, ingested_at=ev.ingested_at)
     elif x.register_id:
-        video = resolve_for_event(db, register_id=x.register_id, source_time=x.occurred_at)
+        src = x.occurred_at
+        if (rule.definition or {}).get("source") == "video_drawer" and reg is not None:
+            src -= timedelta(seconds=reg.clock_offset_seconds)  # drawer openings are stored on the corrected clock
+        video = resolve_for_event(db, register_id=x.register_id, source_time=src)
     return {"exception": exception_out(x, rule_name=rule.name, register_name=reg.name if reg else None,
                                        transaction_external_id=tx.external_id if tx else None),
             "rule": {"id": rule.id, "code": rule.code, "name": rule.name, "description": rule.description,

@@ -140,11 +140,11 @@ complete VideoSegment with start_at >= ack time ──▶ _claim() (SELECT … F
   ──▶ AnalyticsSample per camera × zone × minute (upsert: samples, people sum/max, vehicles max, entries, exits)
   ──▶ VideoEvent presence episodes (merged across segments within 10 s); outside trading hours → after_hours_person
         with a thumbnail (faces via YuNet and the top of each person box blurred) and a notification to analytics.view users
-  ──▶ table zones (experimental): while no person box overlaps the table, its crop (128 px wide, grey, brightness-evened)
-        is compared with a "clean" reference crop; not clean ≥ 20 s → episode, clean ≥ 10 s → cleared, people ≥ 2 min →
-        reoccupied; open episodes continue into the next segment (VideoEvent table_dirty, details.outcome)
-  ──▶ bin zones (experimental): same comparison; not tidy ≥ 3 min → bin_overflow; a person over ≥ 25% of the bin
-        for ≥ 30 s → bin_service (likely bag change)
+  ──▶ cash_drawer zones (experimental): the drawer crop (128 px wide, grey, plus a 30% margin whose median shift
+        cancels lighting changes) is compared with a "shut" reference; ≥ 25% changed for 2+ samples → VideoEvent
+        drawer_open (continues into the next segment if still open)
+  ──▶ rule R (source video_drawer): opening time − camera offset vs. POS events (completed, refunded, no_sale,
+        drawer_open) on the zone's register ± 120 s, once the POS has reported past the window → exception
 ```
 
 - `/api/analytics/summary` turns samples into per-camera and per-zone series. The queue wait estimate uses Little's law:

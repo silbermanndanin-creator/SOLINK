@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.core.money import format_aud
 from app.core.timeutil import utcnow
-from app.models import (ExceptionEvent, ExceptionRule, Location, PosIntegration, ReconciliationRecord, Register,
-                        Transaction, TransactionEvent)
+from app.models import (Camera, CameraZone, ExceptionEvent, ExceptionRule, Location, PosIntegration, ReconciliationRecord,
+                        Register, RegisterCameraMapping, Transaction, TransactionEvent, VideoEvent)
 from app.rules.builtin import BUILTIN_RULES
 from app.rules.schema import Condition, Group, RuleDefinition
 
@@ -356,6 +356,9 @@ def evaluate_range(db: Session, org_id: int, start: datetime, end: datetime, *, 
                 candidates.extend(_aggregate(rule, defn, matches, start, caps, env, txs))
     for rule in [r for r in rules if defs[r.id].source == "reconciliation"]:
         candidates.extend(_reconciliation(db, rule, defs[rule.id], org_id, start, end, caps, env))
+    for rule in [r for r in rules if defs[r.id].source == "video_drawer"]:
+        candidates.extend(_drawer_openings(db, rule, defs[rule.id], org_id, start, end, caps, env,
+                                           record=dry_run_rule is None))
     if dry_run_rule is not None:
         return candidates
     created = _persist(db, org_id, candidates)
@@ -429,6 +432,100 @@ def _reconciliation(db, rule, defn, org_id, start, end, caps, env) -> list[Candi
         out.append(Candidate(rule, f"r{rule.id}:recon{rec.id}", rec.counted_at, rec.location_id, rec.register_id, None, None,
                              rec.id, rec.counted_by, rec.variance_cents, expl, sc, br, lvl, miss, rec.is_demo))
     return out
+
+
+DRAWER_EXPLAINED_BY = ("completed", "refunded", "no_sale", "drawer_open")
+
+
+def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: bool) -> list[Candidate]:
+    """Cash drawer openings seen on camera (VideoEvent drawer_open from a cash_drawer zone) with no POS sale, refund or
+    no-sale on that register within the window. An opening is only judged once the POS has reported a sale after the
+    window (reports arrive in batches), so a late report never causes a flag. Openings are marked in their details:
+    pos_check = sale | flagged."""
+    window = timedelta(seconds=(defn.drawer.window_seconds if defn.drawer else 120))
+    zones = {z.id: z for z in db.scalars(select(CameraZone).join(VideoEvent, VideoEvent.zone_id == CameraZone.id)
+                                         .where(VideoEvent.organisation_id == org_id,
+                                                VideoEvent.event_type == "drawer_open",
+                                                VideoEvent.start_at >= start - window, VideoEvent.start_at < end))}
+    out: list[Candidate] = []
+    for ev in db.scalars(select(VideoEvent).where(VideoEvent.organisation_id == org_id,
+                                                  VideoEvent.event_type == "drawer_open",
+                                                  VideoEvent.start_at >= start - window, VideoEvent.start_at < end)
+                         .order_by(VideoEvent.start_at)):
+        if (ev.details or {}).get("pos_check") or ev.review_status == "false_positive":
+            continue
+        z = zones.get(ev.zone_id)
+        if z is None or z.zone_type != "cash_drawer":
+            continue
+        cam = db.get(Camera, ev.camera_id)
+        loc = env.locations.get(cam.location_id)
+        reg = env.registers.get((z.config or {}).get("register_id"))
+        offset = 0.0
+        if reg is not None:
+            m = db.scalar(select(RegisterCameraMapping).where(RegisterCameraMapping.register_id == reg.id,
+                                                              RegisterCameraMapping.camera_id == cam.id))
+            offset = m.camera_offset_seconds if m is not None else 0.0
+        at = ev.start_at - timedelta(seconds=offset)  # on the register's (calibrated) clock
+        base = select(TransactionEvent.normalized_event_time).where(
+            TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
+            TransactionEvent.event_type.in_(DRAWER_EXPLAINED_BY))
+        latest = db.scalar(select(TransactionEvent.normalized_event_time).where(
+            TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
+            TransactionEvent.event_type == "completed").order_by(TransactionEvent.normalized_event_time.desc()).limit(1))
+        if latest is None or latest < at + window:
+            continue  # the POS has not reported this far yet
+        reg_q = base.where(TransactionEvent.register_id == reg.id) if reg is not None else base
+        near = db.scalar(reg_q.where(TransactionEvent.normalized_event_time >= at - window,
+                                     TransactionEvent.normalized_event_time <= at + window).limit(1))
+        if record:
+            ev.details = {**(ev.details or {}), "pos_check": "sale" if near is not None else "flagged"}
+        if near is not None:
+            continue
+        local = at.astimezone(ZoneInfo(loc.timezone))
+        before = db.scalar(reg_q.where(TransactionEvent.normalized_event_time < at)
+                           .order_by(TransactionEvent.normalized_event_time.desc()).limit(1))
+        after = db.scalar(reg_q.where(TransactionEvent.normalized_event_time > at)
+                          .order_by(TransactionEvent.normalized_event_time).limit(1))
+
+        def _gap(t):
+            mins = abs((t - at).total_seconds()) / 60
+            return f"{t.astimezone(ZoneInfo(loc.timezone)):%H:%M:%S} ({mins:.0f} min {'before' if t < at else 'after'})"
+        nearest = " and ".join(_gap(t) for t in (before, after) if t is not None) or "none that day"
+        secs = int(round(((ev.end_at or ev.start_at) - ev.start_at).total_seconds()))
+        where = reg.name if reg is not None else "this location"
+        ctx = {"location_id": cam.location_id, "register_id": reg.id if reg else None, "operator_ref": None,
+               "event_type": "drawer_open", "outside_trading_hours": _outside_hours(loc, local), "_local": local}
+        sc, br = score_event(rule, ctx, caps)
+        lvl, miss = completeness(ctx, caps)
+        miss = [m for m in miss if "manager" not in m] + ["drawer opening detected on camera, not reported by the POS"]
+        expl = (f"{rule.name}: the {z.name} zone on {cam.name} looked open at {local:%d/%m/%Y %H:%M:%S} "
+                f"(about {secs} s), and no sale, refund or no-sale was recorded on {where} within "
+                f"{int(window.total_seconds() // 60) or 1} min. Nearest POS activity there: {nearest}. "
+                "Check the footage: the drawer may have been opened for change or a cash-up, or the camera may have "
+                "misread hands or objects over the drawer. This is a prompt for review, not a finding.")
+        out.append(Candidate(rule, f"r{rule.id}:drawer{ev.id}", at, cam.location_id, reg.id if reg else None, None, None,
+                             None, None, None, expl, sc, br, "limited" if len(miss) > 1 else "partial", miss,
+                             cam.is_demo))
+    return out
+
+
+def evaluate_drawers(db: Session, org_id: int | None = None, start: datetime | None = None,
+                     end: datetime | None = None) -> int:
+    """Judge drawer openings against the POS (run after video analysis and after POS imports). Default: the last
+    7 days."""
+    n = utcnow()
+    start, end = start or n - timedelta(days=7), end or n
+    orgs = [org_id] if org_id is not None else list(db.scalars(
+        select(VideoEvent.organisation_id).where(VideoEvent.event_type == "drawer_open",
+                                                 VideoEvent.start_at >= start).distinct()))
+    created = 0
+    for oid in orgs:
+        ids = [r.id for r in db.scalars(select(ExceptionRule).where(ExceptionRule.organisation_id == oid,
+                                                                       ExceptionRule.enabled.is_(True)))
+               if (r.definition or {}).get("source") == "video_drawer"]
+        if ids:
+            created += evaluate_range(db, oid, start, end, rule_ids=ids)
+    return created
 
 
 def _pattern(db, rule, defn, org_id, start, end, caps, env) -> list[Candidate]:
@@ -514,7 +611,10 @@ def _persist(db: Session, org_id: int, candidates: list[Candidate]) -> int:
 def evaluate_after_ingest(db: Session, org_id: int, ingest_result) -> int:
     if ingest_result.min_time is None:
         return 0
-    return evaluate_range(db, org_id, ingest_result.min_time, ingest_result.max_time + timedelta(seconds=1))
+    n = evaluate_range(db, org_id, ingest_result.min_time, ingest_result.max_time + timedelta(seconds=1))
+    # new sales can settle drawer openings seen earlier (recently, or during the period this import covers)
+    return n + evaluate_drawers(db, org_id) + evaluate_drawers(db, org_id, ingest_result.min_time - timedelta(days=1),
+                                                                ingest_result.max_time)
 
 
 def evaluate_reconciliation(db: Session, org_id: int, start: datetime, end: datetime) -> int:

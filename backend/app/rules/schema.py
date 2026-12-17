@@ -60,11 +60,17 @@ class Schedule(_Strict):
     end: str | None = None
 
 
+class DrawerMatch(_Strict):
+    """source=video_drawer: a drawer opening seen on camera needs a POS sale on that register within this window."""
+    window_seconds: int = Field(default=120, ge=10, le=1800)
+
+
 class RuleDefinition(_Strict):
-    source: Literal["events", "reconciliation", "exceptions"] = "events"
+    source: Literal["events", "reconciliation", "exceptions", "video_drawer"] = "events"
     event_types: list[str] = Field(default_factory=list)
     conditions: Group = Field(default_factory=Group)
     aggregate: Aggregate | None = None
+    drawer: DrawerMatch | None = None
     scope: RuleScope = Field(default_factory=RuleScope)
     schedule: Schedule | None = None
     requires: list[str] = Field(default_factory=list)

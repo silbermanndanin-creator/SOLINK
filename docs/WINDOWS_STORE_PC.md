@@ -179,23 +179,20 @@ and import just the Lightspeed reports from it, so the daily job is one click on
 4. After the first scheduled email arrives, **Check now** (or wait 5 minutes): the import history shows
    `email: <file>.csv` rows. StoreVision never changes or deletes anything in the mailbox.
 
-## 5c. Video analytics: queue, wait time, tables and bin
+## 5c. Video analytics: cash drawer check on the POS camera
 
-Analytics run on the store PC only and are off for every camera until you turn them on. Turn them on only for the
-cameras you need (each one uses CPU):
+Analytics run on the store PC only. StoreVision analyses only the **POS** camera: it watches each cash drawer and flags
+any opening with no sale on that register within 2 minutes, in **Exceptions**, for you to review.
 
-1. **Video Analytics → Cameras & zones.** On **COUNTER** (or **FRONT ENTRY**, whichever sees the queue): **Enable
-   analytics** (read and tick the conditions), then **Zones** → Type *Queue area* → click the corners of the floor where
-   customers queue → **Save zone**. The Overview then shows people in the queue per 15 minutes (line length) and an
-   estimated wait from the till sales (rough; online orders make it read low).
-2. **DINING**: enable analytics, **Zones** → Type *Table* → outline one table top (not the chairs) → **Save zone**; repeat
-   for each table you want timed. Then, when the tables are clean and empty, press **Mark clean** on each.
-3. Results appear a few minutes behind real time, from footage recorded after step 1. **Overview** → *Tables
-   (experimental)* shows how often each table was left, how long until it was cleared, and any table not cleared now.
-   If a table shows "not cleared" when it is clean (chairs moved, tablecloth, lights), press **Mark clean** again.
-4. **Bin** (on the camera that sees it, e.g. **COUNTER**): **Zones** → Type *Bin* → outline the bin's lid plus a little
-   floor around it → **Save zone**. With a fresh bag in, the lid shut and nobody near it, press **Mark tidy**.
-   **Overview** → *Bins (experimental)* shows how often the bin area looked overfull and likely bag changes.
+1. Keep analytics on the POS camera only (turns off and deletes analytics on every other camera; recordings stay):
+   `docker compose exec api python -m app.cli analytics-keep-only --camera POS`
+2. **Video Analytics → Cameras & zones → POS**: **Enable analytics** if it is off. **Zones** → Type *Cash drawer* →
+   Register *POS 1* → click the corners of POS 1's drawer (where the tray comes out) → **Save zone**. Repeat for each
+   drawer the camera sees.
+3. When the drawers are shut, press **Mark shut** on each zone (it uses the latest recording, about a minute old).
+4. Results appear a few minutes behind real time; each opening is checked once the next hourly sales report has been
+   imported. **Overview** → *Cash drawer openings* shows openings, those with a sale, and those flagged. If the camera
+   moves or the lighting changes a lot, press **Mark shut** again.
 
 Staff should know about camera analytics as part of your workplace surveillance notice.
 

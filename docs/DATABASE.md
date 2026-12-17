@@ -47,9 +47,9 @@ fields, `derived` flag, `raw_record_ids`), `payments`, `refunds`, `discounts`, `
 
 **Analytics** — `cameras` gains `analytics_enabled` (default false), `analytics_config` (JSON settings),
 `analytics_ack_by`/`analytics_ack_at` (who acknowledged the privacy conditions, when). `camera_zones` (type occupancy |
-queue | after_hours | counting_line | table | bin, normalised polygon or 2-point line, `config.in_side`; table and bin zones keep
-`config.reference` (server path of the clean crop, never returned by the API) and `config.reference_at`, `enabled`).
-`video_events.event_type` `table_dirty` / `bin_overflow` (details: `outcome` cleared | tidied | reoccupied | open, `max_changed`, `experimental`) and `bin_service` (details: `duration_s`). `video_segments`
+queue | after_hours | counting_line | cash_drawer, normalised polygon or 2-point line, `config.in_side`; cash_drawer zones keep
+`config.register_id`, `config.reference` (server path of the shut crop, never returned by the API) and `config.reference_at`, `enabled`).
+`video_events.event_type` `drawer_open` (details: `still_open`, `max_changed`, `experimental`, `pos_check` sale | flagged once judged by rule R). `video_segments`
 gains `analysed_at`, `analysis_version` (-1 = claimed) and `analysis_error`. `motion_index` (one per segment: sample
 offsets, grid size, bit-packed cells, active fraction). `analytics_samples` (camera × zone × minute bucket; unique
 `(camera_id, zone_key, bucket_start)`, zone_key 0 = whole picture; counts only). `video_events` (presence episodes:
