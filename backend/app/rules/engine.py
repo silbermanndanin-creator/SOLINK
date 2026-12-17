@@ -435,78 +435,119 @@ def _reconciliation(db, rule, defn, org_id, start, end, caps, env) -> list[Candi
 
 
 DRAWER_EXPLAINED_BY = ("completed", "refunded", "no_sale", "drawer_open")
+NON_CASH = ("card", "other")
 
 
 def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: bool) -> list[Candidate]:
-    """Cash drawer openings seen on camera (VideoEvent drawer_open from a cash_drawer zone) with no POS sale, refund or
-    no-sale on that register within the window. An opening is only judged once the POS has reported a sale after the
-    window (reports arrive in batches), so a late report never causes a flag. Openings are marked in their details:
-    pos_check = sale | flagged."""
-    window = timedelta(seconds=(defn.drawer.window_seconds if defn.drawer else 120))
-    zones = {z.id: z for z in db.scalars(select(CameraZone).join(VideoEvent, VideoEvent.zone_id == CameraZone.id)
-                                         .where(VideoEvent.organisation_id == org_id,
-                                                VideoEvent.event_type == "drawer_open",
-                                                VideoEvent.start_at >= start - window, VideoEvent.start_at < end))}
+    """Cash drawer openings seen on camera (VideoEvent drawer_open from a cash_drawer zone) with no cash sale, refund or
+    no-sale on the drawer's own till(s) within the window. A sale whose payment method is known and not cash does not
+    explain an opening (flagged as "not cash"); a sale with no payment method (Lightspeed's usual reports) does.
+    An opening is only judged once the POS has reported a sale after the window (reports arrive in batches), so a late
+    report never causes a flag. Openings are marked in their details: pos_check = sale | not_cash | flagged."""
+    window = timedelta(seconds=(defn.drawer.window_seconds if defn.drawer else 20))
+    db.flush()  # autoflush is off: just-imported sales must be visible to the queries below
+    evq = select(VideoEvent).where(VideoEvent.organisation_id == org_id, VideoEvent.event_type == "drawer_open",
+                                   VideoEvent.start_at >= start - window, VideoEvent.start_at < end)
+    events = [e for e in db.scalars(evq.order_by(VideoEvent.start_at))
+              if not (e.details or {}).get("pos_check") and e.review_status != "false_positive"]
+    zones = {z.id: z for z in db.scalars(select(CameraZone).where(CameraZone.id.in_({e.zone_id for e in events} or {0})))}
+    latest_cache: dict[int, datetime | None] = {}
+    pay_cache: dict[int, bool] = {}
     out: list[Candidate] = []
-    for ev in db.scalars(select(VideoEvent).where(VideoEvent.organisation_id == org_id,
-                                                  VideoEvent.event_type == "drawer_open",
-                                                  VideoEvent.start_at >= start - window, VideoEvent.start_at < end)
-                         .order_by(VideoEvent.start_at)):
-        if (ev.details or {}).get("pos_check") or ev.review_status == "false_positive":
-            continue
+    for ev in events:
         z = zones.get(ev.zone_id)
         if z is None or z.zone_type != "cash_drawer":
             continue
         cam = db.get(Camera, ev.camera_id)
         loc = env.locations.get(cam.location_id)
-        reg = env.registers.get((z.config or {}).get("register_id"))
-        offset = 0.0
-        if reg is not None:
+        tz = ZoneInfo(loc.timezone)
+        if cam.location_id not in latest_cache:
+            latest_cache[cam.location_id] = db.scalar(select(TransactionEvent.normalized_event_time).where(
+                TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
+                TransactionEvent.event_type == "completed").order_by(TransactionEvent.normalized_event_time.desc()).limit(1))
+        latest = latest_cache[cam.location_id]
+        regs = [env.registers[i] for i in _drawer_regs(z) if i in env.registers]
+        # each till's (calibrated) clock, via that till's camera offset; no tills set = any till at the location
+        targets = []
+        for reg in regs or [None]:
             m = db.scalar(select(RegisterCameraMapping).where(RegisterCameraMapping.register_id == reg.id,
-                                                              RegisterCameraMapping.camera_id == cam.id))
-            offset = m.camera_offset_seconds if m is not None else 0.0
-        at = ev.start_at - timedelta(seconds=offset)  # on the register's (calibrated) clock
-        base = select(TransactionEvent.normalized_event_time).where(
-            TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
-            TransactionEvent.event_type.in_(DRAWER_EXPLAINED_BY))
-        latest = db.scalar(select(TransactionEvent.normalized_event_time).where(
-            TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
-            TransactionEvent.event_type == "completed").order_by(TransactionEvent.normalized_event_time.desc()).limit(1))
-        if latest is None or latest < at + window:
+                                                              RegisterCameraMapping.camera_id == cam.id)) if reg else None
+            targets.append((reg, ev.start_at - timedelta(seconds=m.camera_offset_seconds if m else 0.0)))
+        at = targets[0][1]
+        if latest is None or latest < max(t for _, t in targets) + window:
             continue  # the POS has not reported this far yet
-        reg_q = base.where(TransactionEvent.register_id == reg.id) if reg is not None else base
-        near = db.scalar(reg_q.where(TransactionEvent.normalized_event_time >= at - window,
-                                     TransactionEvent.normalized_event_time <= at + window).limit(1))
+        cash_near, other_near, nearest = [], [], []
+        for reg, t in targets:
+            q = (select(TransactionEvent, Transaction.payment_method, Transaction.external_id, Register.name)
+                 .outerjoin(Transaction, Transaction.id == TransactionEvent.transaction_id)
+                 .outerjoin(Register, Register.id == TransactionEvent.register_id)
+                 .where(TransactionEvent.organisation_id == org_id, TransactionEvent.location_id == cam.location_id,
+                        TransactionEvent.event_type.in_(DRAWER_EXPLAINED_BY)))
+            if reg is not None:
+                q = q.where(TransactionEvent.register_id == reg.id)
+            for te, tx_method, ext, rname in db.execute(q.where(TransactionEvent.normalized_event_time >= t - window,
+                                                                TransactionEvent.normalized_event_time <= t + window)):
+                method = te.payment_method or tx_method
+                row = (te, method, ext, rname, t)
+                (other_near if method in NON_CASH and te.event_type == "completed" else cash_near).append(row)
+            for direction in (TransactionEvent.normalized_event_time.desc(), TransactionEvent.normalized_event_time):
+                cmp = TransactionEvent.normalized_event_time < t if direction is not TransactionEvent.normalized_event_time \
+                    else TransactionEvent.normalized_event_time > t
+                r = db.execute(q.where(cmp).order_by(direction).limit(1)).first()
+                if r is not None:
+                    nearest.append((r[0], r[1] or r[0].payment_method, r[2], r[3], t))
+        verdict = "sale" if cash_near else "not_cash" if other_near else "flagged"
         if record:
-            ev.details = {**(ev.details or {}), "pos_check": "sale" if near is not None else "flagged"}
-        if near is not None:
+            ev.details = {**(ev.details or {}), "pos_check": verdict}
+        if verdict == "sale":
             continue
-        local = at.astimezone(ZoneInfo(loc.timezone))
-        before = db.scalar(reg_q.where(TransactionEvent.normalized_event_time < at)
-                           .order_by(TransactionEvent.normalized_event_time.desc()).limit(1))
-        after = db.scalar(reg_q.where(TransactionEvent.normalized_event_time > at)
-                          .order_by(TransactionEvent.normalized_event_time).limit(1))
 
-        def _gap(t):
-            mins = abs((t - at).total_seconds()) / 60
-            return f"{t.astimezone(ZoneInfo(loc.timezone)):%H:%M:%S} ({mins:.0f} min {'before' if t < at else 'after'})"
-        nearest = " and ".join(_gap(t) for t in (before, after) if t is not None) or "none that day"
+        def _desc(row) -> str:
+            te, method, ext, rname, t = row
+            gap = (te.normalized_event_time - t).total_seconds()
+            when = f"{abs(gap):.0f} s" if abs(gap) < 120 else f"{abs(gap) / 60:.0f} min"
+            what = {"completed": "sale", "refunded": "refund"}.get(te.event_type, te.event_type.replace("_", "-"))
+            amt = f" {format_aud(te.amount_cents)}" if te.amount_cents is not None else ""
+            pay = f", paid {method}" if method else ""
+            return (f"{what} {(ext or '').split(' ')[0]}{amt} on {rname or 'an unknown till'} at "
+                    f"{te.normalized_event_time.astimezone(tz):%H:%M:%S} ({when} {'before' if gap < 0 else 'after'}{pay})")
+        local = at.astimezone(tz)
         secs = int(round(((ev.end_at or ev.start_at) - ev.start_at).total_seconds()))
-        where = reg.name if reg is not None else "this location"
-        ctx = {"location_id": cam.location_id, "register_id": reg.id if reg else None, "operator_ref": None,
+        tills = " / ".join(r.name for r in regs) if regs else "any till at this store"
+        win = int(window.total_seconds())
+        if verdict == "not_cash":
+            finding = (f"the only POS activity on {tills} within {win} s was " + "; ".join(_desc(r) for r in other_near) +
+                       ". A sale paid that way should not need the cash drawer.")
+        else:
+            near_txt = "; ".join(_desc(r) for r in sorted(nearest, key=lambda r: abs((r[0].normalized_event_time - r[4]).total_seconds()))[:2])
+            finding = (f"no cash sale, refund or no-sale was recorded on {tills} within {win} s. "
+                       f"Nearest: {near_txt or 'none that day'}.")
+        ctx = {"location_id": cam.location_id, "register_id": regs[0].id if regs else None, "operator_ref": None,
                "event_type": "drawer_open", "outside_trading_hours": _outside_hours(loc, local), "_local": local}
         sc, br = score_event(rule, ctx, caps)
         lvl, miss = completeness(ctx, caps)
         miss = [m for m in miss if "manager" not in m] + ["drawer opening detected on camera, not reported by the POS"]
-        expl = (f"{rule.name}: the {z.name} zone on {cam.name} looked open at {local:%d/%m/%Y %H:%M:%S} "
-                f"(about {secs} s), and no sale, refund or no-sale was recorded on {where} within "
-                f"{int(window.total_seconds() // 60) or 1} min. Nearest POS activity there: {nearest}. "
-                "Check the footage: the drawer may have been opened for change or a cash-up, or the camera may have "
-                "misread hands or objects over the drawer. This is a prompt for review, not a finding.")
-        out.append(Candidate(rule, f"r{rule.id}:drawer{ev.id}", at, cam.location_id, reg.id if reg else None, None, None,
-                             None, None, None, expl, sc, br, "limited" if len(miss) > 1 else "partial", miss,
+        if cam.location_id not in pay_cache:
+            pay_cache[cam.location_id] = db.scalar(select(Transaction.id).where(
+                Transaction.location_id == cam.location_id, Transaction.payment_method.is_not(None)).limit(1)) is not None
+        if not pay_cache[cam.location_id]:
+            miss.append("POS reports have no payment method: any sale nearby, cash or not, clears an opening")
+        expl = (f"{rule.name}: the {z.name} zone on {cam.name} looked open at {local:%d/%m/%Y %H:%M:%S} (about {secs} s), "
+                f"and {finding} Check the footage (the camera's on-screen clock is the reference): the drawer may have "
+                "been opened for a cash count, change or a float, or the camera may have misread something in front of "
+                "the drawer. This is a prompt for review, not a finding.")
+        out.append(Candidate(rule, f"r{rule.id}:drawer{ev.id}", at, cam.location_id, regs[0].id if regs else None, None,
+                             None, None, None, None, expl, sc, br, "limited" if len(miss) > 1 else "partial", miss,
                              cam.is_demo))
     return out
+
+
+def _drawer_regs(z: CameraZone) -> list[int]:
+    c = z.config or {}
+    ids = list(c.get("register_ids") or [])
+    if c.get("register_id") and c["register_id"] not in ids:
+        ids.append(c["register_id"])
+    return ids
 
 
 def evaluate_drawers(db: Session, org_id: int | None = None, start: datetime | None = None,

@@ -88,11 +88,11 @@ function Overview({ loc, tz, enabledCount, onSetup }: { loc: number; tz: string;
             </ComposedChart></ResponsiveContainer>}</CardContent></Card>;
       })}</div>
       {(s.data.drawers ?? []).length > 0 && <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Cash drawer openings (experimental)</CardTitle>
-        <CardDescription>Openings seen on camera, checked against POS sales on the same register. Openings with no sale within 2 minutes are flagged in Exceptions for you to review.</CardDescription></CardHeader><CardContent className="p-0">
+        <CardDescription>Openings seen on camera, checked against POS sales on the same register. Openings with no cash sale on the drawer's own tills within 20 seconds are flagged in Exceptions for you to review.</CardDescription></CardHeader><CardContent className="p-0">
         <Table><THead><TR><TH>Drawer</TH><TH>Register</TH><TH className="text-right">Openings</TH><TH className="text-right">With a sale</TH><TH className="text-right">Flagged</TH><TH className="text-right">Waiting for POS</TH></TR></THead>
           <TBody>{s.data.drawers.map((x: any) => <TR key={x.zone_id}><TD>{x.zone_name}<div className="text-xs text-muted-foreground">{x.camera_name}</div></TD>
-            <TD>{x.register_name ?? "Any register"}</TD>
-            {x.marked_shut_at ? <><TD className="text-right tabular">{x.openings}</TD><TD className="text-right tabular">{x.matched_to_sale}</TD>
+            <TD>{x.register_name ?? "Any till"}{x.uses_model && <div className="text-xs text-muted-foreground">trained model</div>}</TD>
+            {x.ready ? <><TD className="text-right tabular">{x.openings}</TD><TD className="text-right tabular">{x.matched_to_sale}</TD>
               <TD className="text-right tabular">{x.flagged > 0 ? <a className="text-primary underline" href="/exceptions?rule=R_DRAWER_OPEN_NO_SALE">{x.flagged}</a> : 0}</TD><TD className="text-right tabular">{x.waiting_for_pos}</TD></>
               : <TD colSpan={4} className="text-xs text-warning">Not marked shut yet</TD>}</TR>)}</TBody></Table></CardContent></Card>}
       {lines.length > 0 && <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Counting lines</CardTitle></CardHeader><CardContent className="p-0">
@@ -272,8 +272,9 @@ function EnableDialog({ cam, conditions, onClose, onDone }: any) {
 function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
   const zones = useApi<any[]>(`/api/analytics/cameras/${cam.id}/zones`);
   const regs = useApi<any[]>(`/api/registers?location_id=${cam.location_id}`);
-  const regName = (id: number | undefined) => (regs.data ?? []).find((r) => r.id === id)?.name;
-  const [draft, setDraft] = useState<{ zone_type: string; name: string; in_side: string; register_id: string; polygon: number[][] }>({ zone_type: "cash_drawer", name: "", in_side: "left", register_id: "", polygon: [] });
+  const regNames = (cfg: any) => [...(cfg?.register_ids ?? []), ...(cfg?.register_id ? [cfg.register_id] : [])]
+    .map((id: number) => (regs.data ?? []).find((r) => r.id === id)?.name).filter(Boolean).join(", ");
+  const [draft, setDraft] = useState<{ zone_type: string; name: string; in_side: string; register_ids: number[]; polygon: number[][] }>({ zone_type: "cash_drawer", name: "", in_side: "left", register_ids: [], polygon: [] });
   const [err, setErr] = useState<string | null>(null);
   const [clean, setClean] = useState<{ ok: boolean; text: string } | null>(null);
   const markShut = async (z: any) => {
@@ -288,7 +289,7 @@ function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
     setErr(null);
     try {
       await api(`/api/analytics/cameras/${cam.id}/zones`, { json: { name: draft.name || ZONE_LABEL[draft.zone_type], zone_type: draft.zone_type, polygon: draft.polygon, in_side: isLine ? draft.in_side : undefined,
-        register_id: draft.zone_type === "cash_drawer" && draft.register_id ? Number(draft.register_id) : undefined } });
+        register_ids: draft.zone_type === "cash_drawer" ? draft.register_ids : undefined } });
       setDraft({ ...draft, name: "", polygon: [] }); zones.reload();
     } catch (e: any) { setErr(e.message); }
   };
@@ -306,18 +307,19 @@ function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
         <Field label="Name"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={ZONE_LABEL[draft.zone_type]} /></Field>
         {isLine && <Field label="'In' side of the arrow"><Select value={draft.in_side} onChange={(e) => setDraft({ ...draft, in_side: e.target.value })}>
           <option value="left">Left of first → second point</option><option value="right">Right of first → second point</option></Select></Field>}
-        {draft.zone_type === "cash_drawer" && <Field label="Register (whose drawer)"><Select value={draft.register_id} onChange={(e) => setDraft({ ...draft, register_id: e.target.value })}>
-          <option value="">Any register at this store</option>{(regs.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>}
+        {draft.zone_type === "cash_drawer" && <Field label="Tills this drawer serves (none ticked = any till)"><div className="space-y-1">
+          {(regs.data ?? []).map((r) => <label key={r.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.register_ids.includes(r.id)}
+            onChange={(e) => setDraft({ ...draft, register_ids: e.target.checked ? [...draft.register_ids, r.id] : draft.register_ids.filter((x) => x !== r.id) })} />{r.name}</label>)}</div></Field>}
         <div className="flex gap-2"><Button size="sm" disabled={!complete} onClick={save}><Plus />Save zone</Button>
           {draft.polygon.length > 0 && <Button size="sm" variant="ghost" onClick={() => setDraft({ ...draft, polygon: [] })}>Clear</Button>}</div>
         {err && <p className="text-xs text-destructive">{err}</p>}
         <p className="text-xs text-muted-foreground">{draft.zone_type === "queue" ? "Queue areas give queue length and an estimated wait from POS transactions." :
           draft.zone_type === "after_hours" ? "Only people in this area outside trading hours raise alerts." : draft.zone_type === "occupancy" ? "Counts people standing in the area." :
-          draft.zone_type === "cash_drawer" ? "Outline the cash drawer (where the tray comes out). Then, with the drawer shut, press Mark shut. Every opening is checked against POS sales on that register; an opening with no sale within 2 minutes is flagged in Exceptions." : ""}</p>
+          draft.zone_type === "cash_drawer" ? "Outline the cash drawer (where the tray comes out) and tick the tills it serves. Then, with the drawer shut, press Mark shut (not needed when a trained drawer model is installed). Every opening is checked against cash sales on those tills; an opening with no cash sale within 20 seconds is flagged in Exceptions." : ""}</p>
         {clean && <p className={`text-xs ${clean.ok ? "text-success" : "text-destructive"}`}>{clean.text}</p>}
         <ul className="space-y-1">{(zones.data ?? []).map((z) => <li key={z.id} className="flex items-center justify-between rounded border px-2 py-1 text-xs">
           <span><span className="mr-1.5 inline-block size-2 rounded-full" style={{ background: ZONE_COLOR[z.zone_type] }} />{z.name} <span className="text-muted-foreground">({ZONE_LABEL[z.zone_type] ?? z.zone_type})</span>
-            {z.zone_type === "cash_drawer" && <span className="block text-muted-foreground">{regName(z.config.register_id) ?? "Any register"} · {z.config.reference_at ? `shut picture from ${dateTime(z.config.reference_at, undefined, false)}` : "not marked shut yet"}
+            {z.zone_type === "cash_drawer" && <span className="block text-muted-foreground">{regNames(z.config) || "Any till"} · {z.config.reference_at ? `shut picture from ${dateTime(z.config.reference_at, undefined, false)}` : "not marked shut yet"}
               {" "}<button className="text-primary underline" onClick={() => markShut(z)}>Mark shut</button></span>}</span>
           <Button size="icon" variant="ghost" className="size-7" aria-label={`Delete ${z.name}`} onClick={async () => { await api(`/api/analytics/zones/${z.id}`, { method: "DELETE" }); zones.reload(); }}><Trash2 className="size-3.5" /></Button></li>)}</ul>
       </div>

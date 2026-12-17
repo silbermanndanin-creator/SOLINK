@@ -21,6 +21,7 @@ Neither report has payment methods, line items, discounts, line voids or manager
 stay unavailable. Customer names and free-text notes are personal information that loss prevention does not need: they
 are removed before the raw row is stored (delivery platforms such as "Uber Eats" are kept as the order channel).
 """
+import re
 from dataclasses import dataclass
 
 from app.core.money import MoneyParseError, parse_money_to_cents
@@ -31,6 +32,10 @@ from app.pos.mapping import RowError
 PRESET = "lightspeed_o_series"
 LABEL = "Lightspeed Restaurant O-Series (report exports)"
 SALES_FEED, SALES_INSIGHTS, DELETED_ORDERS = "sales_feed", "sales_insights", "deleted_orders"
+# Optional payment column (Back Office exports can include PaymentMethod; Insights looks may add a payment column).
+PAYMENT_COLUMNS = ("PaymentMethod", "Payment Method", "Payment Type", "Payment Types", "Payment Name", "Payment Names")
+CARD_WORDS = ("tyro", "card", "eftpos", "visa", "master", "amex", "american express", "credit", "debit", "contactless",
+              "apple pay", "google pay")
 SALES_COLUMNS = {"SaleID", "SaleNo", "SaleDate", "TerminalName", "Operator", "LinkedSaleID", "Net Amount", "Tax Amount", "Total"}
 INSIGHTS_COLUMNS = {"Sale Closed Time", "Sale Number", "Closed Register Name", "Total Ex Tax", "Total Tax", "Total Inc Tax"}
 DELETED_COLUMNS = {"Sale Number", "Order Opened Time", "Order Deleted Time", "Register - Order Deleted",
@@ -116,6 +121,20 @@ class LightspeedParser:
         v = self._s(row, col)
         return None if v is None or v.lower() in self.placeholders else v
 
+    @staticmethod
+    def _payment(row: dict) -> str | None:
+        """cash | card | mixed | other from a payment column, when the report has one (the usual exports don't)."""
+        raw = next((row[c] for c in PAYMENT_COLUMNS if c in row and (row[c] or "").strip()), None)
+        if raw is None:
+            return None
+        kinds = set()
+        for part in re.split(r"[,;/+&]| and ", raw.lower()):
+            part = part.strip()
+            if not part:
+                continue
+            kinds.add("cash" if "cash" in part else "card" if any(k in part for k in CARD_WORDS) else "other")
+        return None if not kinds else kinds.pop() if len(kinds) == 1 else "mixed"
+
     def _site(self, row: dict, col: str = "SiteName") -> str | None:
         site = self._s(row, col)
         if site and self.cfg.site_codes:
@@ -144,7 +163,7 @@ class LightspeedParser:
         base = dict(event_time=pt.utc, event_time_raw=raw_t, time_ambiguous=pt.ambiguous, order_id=self._s(row, "SaleNo"),
                     location_code=self._site(row), register_code=self._s(row, "TerminalName"),
                     operator_ref=self._operator(row, "Operator"), raw_record_ids=[raw_id] if raw_id else [],
-                    source_line=line)
+                    source_line=line, payment_method=self._payment(row))
         if total < 0:
             # A refund row. It belongs to the sale it is linked to (the refund's own SaleID tells refunds apart).
             amount = -total
@@ -167,7 +186,7 @@ class LightspeedParser:
                     order_id=number, location_code=self._site(row, "Site Name"),
                     register_code=self._s(row, "Closed Register Name"),
                     operator_ref=self._operator(row, "Sale Closed Staff Name"), raw_record_ids=[raw_id] if raw_id else [],
-                    source_line=line)
+                    source_line=line, payment_method=self._payment(row))
         if total < 0:
             # This look has no link to the original sale: a refund is recorded on the transaction with the same Sale
             # Number (its own closed time keeps several refunds apart).

@@ -29,6 +29,33 @@ merged in PRs #1–#3.
   arrive. Not yet tried on the store's real footage.
 - Tests: `test_drawer.py` (4); full suite below.
 
+### Drawer check aligned with the owner's handover (17 Dec 2026) — implemented and tested
+- The owner had already worked the drawer check by hand with a separate script (`drawer_scan.py` + trained
+  `modelA.pkl`, outside this repo) and wrote a handover. Lessons applied:
+  - each drawer serves its own tills (far drawer = POS 1 and POS 2, near drawer = POS 3) and is matched only against
+    them: zones now hold `config.register_ids`. Matching against any till had hidden two real no-sale openings;
+  - a real sale lands 0–5 s from the opening: rule R's window is now **20 s** (was 120 s);
+  - cash matters: a sale whose payment method is known and not cash leaves the opening flagged as `not_cash`
+    ("sale recorded but not cash"). Lightspeed's usual reports have no payment method, so any sale clears an opening
+    there (stated in the exception's data limitations). The Lightspeed parser now reads a `PaymentMethod` /
+    `Payment Method` / `Payment Type` column when a report has one (CASH → cash, TYRO/card words → card, App/Uber →
+    other, several → mixed);
+  - the trained model can be used: copy it to `/data/models/drawer_model.pkl` (persistent volume) and it replaces the
+    shut-picture comparison (score ≥ 0.5 for 2+ samples at 2 fps). Loaded with an unpickler that only builds numpy
+    arrays, shapes checked. Features are a verbatim copy of the script's `feats` (checked identical). The model was
+    trained on crops of the main stream scaled to 1920x1080; StoreVision analyses the recorded sub stream, so a
+    lower-resolution crop is upscaled: **not yet validated on the store's footage**;
+  - `python -m app.cli drawer-zone --camera POS --name "Far drawer" --box 162,402,288,256 --registers "POS 1,POS 2"`
+    places zones exactly on the handover's crops (near: `326,620,288,256`, `POS 3`);
+  - footage times: StoreVision timestamps each recording segment itself and a gap starts a new segment, so the
+    "calculated time drifts across recording holes" problem in the handover does not apply; still check the on-screen
+    clock when reviewing.
+- Not done (from the handover): working backwards from cash sales with no opening; order-number gaps; card-terminal
+  reports. Routine cash counts (about 09:10 and after closing) will be flagged; mark them legitimate.
+- Tests: `test_drawer.py` now 8 (own tills only, card sale → not_cash, 40 s later → flagged, numpy-only model loading
+  refuses other objects, model drives openings, `drawer-zone`); `test_lightspeed.py` +1 (payment column).
+
+
 ### Overview: cash, card and discounts
 - Lightspeed's Sales Feed and Deleted Orders reports have no payment method or discount columns, so those cards showed
   $0.00. The overview now returns `pos_data` and the cards say "Not in your POS reports" when no imported sale has a

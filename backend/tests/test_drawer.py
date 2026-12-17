@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from sqlalchemy import select
 
-from app.models import Camera, CameraZone, ExceptionEvent, VideoEvent
+from app.models import Camera, CameraZone, ExceptionEvent, Register, VideoEvent
 from app.rules.engine import evaluate_drawers
 from app.services import vision
 from tests.helpers import HEADER
@@ -60,7 +60,8 @@ def test_changed_fraction_ignores_lighting():
 
 
 def _sales(world, *times: str) -> None:
-    rows = [f"S{i},S1,R1,E1,COMPLETED,03/12/2026 {t},Cash,10.00,0.91,,,,,," for i, t in enumerate(times)]
+    # no payment column values, like Lightspeed's usual reports
+    rows = [f"S{t.replace(':', '')},S1,R1,E1,COMPLETED,03/12/2026 {t},,10.00,0.91,,,,,," for t in times]
     world.import_csv(HEADER + "\n".join(rows) + "\n")
 
 
@@ -73,7 +74,7 @@ def test_drawer_open_without_sale_is_flagged(world, client, db, tmp_path):
                     json={"name": "Drawer POS 1", "zone_type": "cash_drawer", "polygon": DRAWER, "register_id": reg.id})
     assert r.status_code == 201, r.text
     zid = r.json()["id"]
-    assert r.json()["config"] == {"register_id": reg.id}
+    assert r.json()["config"] == {"register_ids": [reg.id]}  # an older client's single register_id is accepted
     other = client.post(f"/api/analytics/cameras/{cam.id}/zones", headers=world.h,
                         json={"name": "x", "zone_type": "cash_drawer", "polygon": DRAWER, "register_id": 999999})
     assert other.status_code == 422
@@ -109,8 +110,9 @@ def test_drawer_open_without_sale_is_flagged(world, client, db, tmp_path):
     e = exc[0]
     assert e.register_id == reg.id and e.status == "unreviewed" and e.transaction_id is None
     assert abs((e.occurred_at - evs[1].start_at).total_seconds()) < 1
-    assert "no sale, refund or no-sale was recorded on Register 1" in e.explanation
-    assert "12:00:12 (5 min before)" in e.explanation and "not a finding" in e.explanation
+    assert "no cash sale, refund or no-sale was recorded on Register 1 within 20 s" in e.explanation
+    assert "sale S120005 $10.00 on Register 1 at 12:00:12 (5 min before)" in e.explanation and "not a finding" in e.explanation
+    assert any("no payment method" in m for m in e.missing_data)
     assert evaluate_drawers(db, world.org.id, t0 - timedelta(days=1), t0 + timedelta(days=1)) == 0  # judged once
     d = client.get(f"/api/exceptions/{e.id}", headers=world.h).json()
     seek = datetime.fromisoformat(d["video"]["cameras"][0]["seek_time"])
@@ -123,8 +125,8 @@ def test_drawer_open_without_sale_is_flagged(world, client, db, tmp_path):
     # moving the zone drops the shut picture
     moved = [[x + 0.01, y] for x, y in DRAWER]
     r = client.put(f"/api/analytics/zones/{zid}", headers=world.h,
-                   json={"name": "Drawer POS 1", "zone_type": "cash_drawer", "polygon": moved, "register_id": reg.id})
-    assert r.status_code == 200 and r.json()["config"] == {"register_id": reg.id}
+                   json={"name": "Drawer POS 1", "zone_type": "cash_drawer", "polygon": moved, "register_ids": [reg.id]})
+    assert r.status_code == 200 and r.json()["config"] == {"register_ids": [reg.id]}
     assert not vision.reference_path(cam, zid).exists()
 
 
@@ -156,3 +158,109 @@ def test_keep_analytics_only(world, db):
     assert [z.name for z in db.scalars(select(CameraZone).where(CameraZone.camera_id.in_([cam.id, cam2.id])))] == ["Drawer"]
     assert [e.event_type for e in db.scalars(select(VideoEvent).where(VideoEvent.organisation_id == world.org.id))] == \
         ["drawer_open"]
+
+
+def test_drawer_matches_only_cash_sales_on_its_own_tills(world, client, db):
+    """Far drawer serves R1 and R3. Openings: cash sale (cleared), card sale (not cash), a sale on another till only
+    (flagged), a cash sale 40 s later (outside 20 s: flagged), a cash sale on R3 (cleared)."""
+    cam = world.cam
+    r2 = Register(organisation_id=world.org.id, location_id=world.loc.id, code="R2", name="Register 2")
+    r3 = Register(organisation_id=world.org.id, location_id=world.loc.id, code="R3", name="Register 3")
+    db.add_all([r2, r3])
+    db.flush()
+    z = CameraZone(camera_id=cam.id, name="Far drawer", zone_type="cash_drawer", polygon=DRAWER,
+                   config={"register_ids": [world.reg.id, r3.id]})
+    db.add(z)
+    db.flush()
+    opens = ["13:00:00", "13:10:00", "13:20:00", "13:30:00", "13:40:00"]
+    for hhmmss in opens:
+        t = datetime.strptime(f"2026-12-03 {hhmmss}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=SYD).astimezone(timezone.utc)
+        db.add(VideoEvent(organisation_id=world.org.id, camera_id=cam.id, zone_id=z.id, event_type="drawer_open",
+                          start_at=t, end_at=t + timedelta(seconds=6), details={}))
+    db.commit()
+    world.csv_integration()
+    rows = [("A", "R1", "13:00:03", "Cash"), ("B", "R1", "13:10:04", "EFTPOS"), ("C", "R2", "13:20:05", "Cash"),
+            ("D", "R1", "13:30:40", "Cash"), ("E", "R3", "13:40:02", "Cash"), ("F", "R1", "14:00:00", "Cash")]
+    world.import_csv(HEADER + "\n".join(f"{t},S1,{reg},E1,COMPLETED,03/12/2026 {at},{pay},10.00,0.91,,,,,,"
+                                         for t, reg, at, pay in rows) + "\n")
+    db.expire_all()
+    evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id).order_by(VideoEvent.start_at)))
+    assert [e.details.get("pos_check") for e in evs] == ["sale", "not_cash", "flagged", "flagged", "sale"]
+    exc = {x.dedupe_key.split("drawer")[1]: x for x in db.scalars(select(ExceptionEvent).where(
+        ExceptionEvent.rule_code == "R_DRAWER_OPEN_NO_SALE", ExceptionEvent.organisation_id == world.org.id))}
+    assert set(exc) == {str(evs[1].id), str(evs[2].id), str(evs[3].id)}
+    card = exc[str(evs[1].id)].explanation
+    assert "the only POS activity on Register 1 / Register 3 within 20 s was sale B $10.00 on Register 1" in card
+    assert "paid card" in card
+    other_till = exc[str(evs[2].id)].explanation
+    assert "no cash sale, refund or no-sale was recorded on Register 1 / Register 3" in other_till
+    assert not any("no payment method" in m for m in exc[str(evs[2].id)].missing_data)  # this POS reports payments
+
+
+def test_drawer_model_loading_is_numpy_only(tmp_path):
+    import pickle
+    n = 32 * 36 * 3 + 4 * 8 * 9
+    rng = np.random.default_rng(0)
+    good = [(np.zeros(n), np.ones(n), (rng.normal(size=(n, 4)) * 0.01, np.zeros(4), np.ones(4), np.float64(0.0)))]
+    p = tmp_path / "drawer_model.pkl"
+    p.write_bytes(pickle.dumps(good))
+    m = vision.load_drawer_model(p)
+    assert len(m) == 1
+    frame = np.full((360, 640, 3), 90, np.uint8)
+    assert 0.0 <= vision.drawer_model_score(m, frame, DRAWER) <= 1.0
+
+    class Evil:
+        def __reduce__(self):
+            return (print, ("ran",))
+    bad = tmp_path / "evil.pkl"
+    bad.write_bytes(pickle.dumps([Evil()]))
+    try:
+        vision.load_drawer_model(bad)
+        raise AssertionError("expected the loader to refuse")
+    except pickle.UnpicklingError as exc:
+        assert "not allowed" in str(exc)
+    wrong = tmp_path / "wrong.pkl"
+    wrong.write_bytes(pickle.dumps([(np.zeros(5), np.ones(5), (np.zeros((5, 2)), np.zeros(2), np.zeros(2), 0.0))]))
+    try:
+        vision.load_drawer_model(wrong)
+        raise AssertionError("expected a shape error")
+    except vision.AnalyticsUnavailable:
+        pass
+
+
+def test_drawer_model_replaces_shut_picture(tmp_path, monkeypatch):
+    """With a model, zones need no shut picture and the model's score drives openings."""
+    video = _scene(tmp_path / "m.mp4", 20, open_="between(t,5,12)")
+
+    def fake_score(models, frame, poly):
+        grey, mask = vision.zone_crop(frame, poly)
+        return 0.9 if grey[mask].mean() > 120 else 0.1
+    monkeypatch.setattr(vision, "drawer_model_score", fake_score)
+    zones = [{"id": 7, "type": "cash_drawer", "polygon": DRAWER, "config": {}}]
+    res = vision.analyse_file(video, start_at=datetime(2026, 12, 3, tzinfo=timezone.utc), zones=zones,
+                              settings={"detect_people": False, "detect_vehicles": False, "min_confidence": 0.45,
+                                        "motion": True, "after_hours_alerts": False},
+                              loc=None, detector=None, drawer_model=[object()])
+    assert res["drawer_method"] == "model"
+    (o,) = res["drawers"][7]
+    assert abs(o.start - 5) <= 1 and abs(o.end - 12) <= 1.5 and not o.still_open
+
+
+def test_drawer_zone_command(world, db):
+    r3 = Register(organisation_id=world.org.id, location_id=world.loc.id, code="R3", name="POS 3")
+    db.add(r3)
+    db.commit()
+    r = vision.set_drawer_zone(db, camera_name="counter cam", name="Far drawer", box_1080=(162, 402, 288, 256),
+                               register_names=["Register 1", "pos 3"], org_id=world.org.id)
+    db.commit()
+    assert r["polygon"] == [[0.0844, 0.3722], [0.2344, 0.3722], [0.2344, 0.6093], [0.0844, 0.6093]]
+    assert r["register_ids"] == sorted([world.reg.id, r3.id])
+    again = vision.set_drawer_zone(db, camera_name="Counter Cam", name="Far drawer", box_1080=(160, 400, 288, 256),
+                                   register_names=["R1"], org_id=world.org.id)
+    assert again["zone_id"] == r["zone_id"] and again["register_ids"] == [world.reg.id]
+    for bad in (dict(box_1080=(1800, 0, 288, 256), register_names=["R1"]), dict(box_1080=(0, 0, 10, 10), register_names=["nope"])):
+        try:
+            vision.set_drawer_zone(db, camera_name="Counter Cam", name="x", org_id=world.org.id, **bad)
+            raise AssertionError("expected an error")
+        except ValueError:
+            pass

@@ -318,3 +318,15 @@ def test_overview_shows_payments_and_discounts_when_the_pos_has_them(world, db):
     db.commit()
     ov = world.client.get("/api/dashboard/overview?date_from=2026-12-12&date_to=2026-12-12", headers=world.h).json()
     assert ov["pos_data"] == {"payment_methods": True, "discounts": True}
+
+
+def test_payment_column_when_the_report_has_one():
+    from app.pos.lightspeed import SALES_FEED, LightspeedConfig, LightspeedParser
+    p = LightspeedParser(LightspeedConfig())
+    base = {"SaleID": "1", "SaleNo": "Order-1 1203010000", "SaleDate": "2026-12-03 12:00:00", "SiteName": "S",
+            "TerminalName": "POS 1", "Operator": "* STAFF *", "LinkedSaleID": "", "Net Amount": "9.09",
+            "Tax Amount": "0.91", "Total": "10.00"}
+    got = [p.parse(SALES_FEED, {**base, "PaymentMethod": v}, 2, None)[0].payment_method
+           for v in ("CASH", "TYRO", "App", "CASH, TYRO", "")]
+    assert got == ["cash", "card", "other", "mixed", None]
+    assert p.parse(SALES_FEED, base, 2, None)[0].payment_method is None  # the usual export has no payment column

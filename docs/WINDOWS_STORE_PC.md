@@ -181,18 +181,24 @@ and import just the Lightspeed reports from it, so the daily job is one click on
 
 ## 5c. Video analytics: cash drawer check on the POS camera
 
-Analytics run on the store PC only. StoreVision analyses only the **POS** camera: it watches each cash drawer and flags
-any opening with no sale on that register within 2 minutes, in **Exceptions**, for you to review.
+Analytics run on the store PC only. StoreVision analyses only the **POS** camera (channel 4, not COUNTER): it watches
+both cash drawers and flags any opening with no cash sale on that drawer's own tills within 20 seconds, in
+**Exceptions**, for you to review. Run these in PowerShell in the StoreVision folder.
 
 1. Keep analytics on the POS camera only (turns off and deletes analytics on every other camera; recordings stay):
    `docker compose exec api python -m app.cli analytics-keep-only --camera POS`
-2. **Video Analytics → Cameras & zones → POS**: **Enable analytics** if it is off. **Zones** → Type *Cash drawer* →
-   Register *POS 1* → click the corners of POS 1's drawer (where the tray comes out) → **Save zone**. Repeat for each
-   drawer the camera sees.
-3. When the drawers are shut, press **Mark shut** on each zone (it uses the latest recording, about a minute old).
-4. Results appear a few minutes behind real time; each opening is checked once the next hourly sales report has been
-   imported. **Overview** → *Cash drawer openings* shows openings, those with a sale, and those flagged. If the camera
-   moves or the lighting changes a lot, press **Mark shut** again.
+2. Add the two drawer zones, at the same spots as your drawer_scan.py crops:
+   `docker compose exec api python -m app.cli drawer-zone --camera POS --name "Far drawer" --box 162,402,288,256 --registers "POS 1,POS 2"`
+   `docker compose exec api python -m app.cli drawer-zone --camera POS --name "Near drawer" --box 326,620,288,256 --registers "POS 3"`
+3. Optional, your trained model (replaces the simple "shut picture" comparison):
+   `docker compose exec api mkdir -p /data/models`
+   `docker compose cp "<your folder>\drawer_detection\modelA.pkl" api:/data/models/drawer_model.pkl`
+   Without the model: **Video Analytics → Cameras & zones → POS → Zones**, press **Mark shut** on each drawer zone
+   while both drawers are shut.
+4. **Video Analytics → Cameras & zones → POS**: **Enable analytics** if it is off (read and tick the conditions).
+5. Results appear a few minutes behind real time; each opening is checked once the next hourly sales report has been
+   imported. **Overview** → *Cash drawer openings* shows openings, those with a cash sale, and those flagged. Morning
+   and closing cash counts will be flagged too: mark them legitimate.
 
 Staff should know about camera analytics as part of your workplace surveillance notice.
 
