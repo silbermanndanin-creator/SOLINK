@@ -1,6 +1,6 @@
 # Progress
 
-_Last updated: 2026-12-16 — Phase 4 plus the Lightspeed O-Series import._
+_Last updated: 2026-12-21 — automatic drawer timing (per-till gap between camera and POS)._
 
 ## Current state
 
@@ -54,6 +54,24 @@ merged in PRs #1–#3.
   reports. Routine cash counts (about 09:10 and after closing) will be flagged; mark them legitimate.
 - Tests: `test_drawer.py` now 8 (own tills only, card sale → not_cash, 40 s later → flagged, numpy-only model loading
   refuses other objects, model drives openings, `drawer-zone`); `test_lightspeed.py` +1 (payment column).
+
+### Drawer timing measured automatically — implemented and tested
+- After the first day on the real store (20 Dec 2026: 67 flags, most of them legitimate sales), the owner asked
+  StoreVision to work out the timing itself. The likely cause: the recorder's clock and the tills' clocks differ by
+  more than the 20 s window, so real sales fell outside it.
+- Each drawer zone now measures, per till, the gap between camera openings and that till's completed sales over the
+  last 7 days (`engine.estimate_drawer_offset`: the gap within ±10 min at which the most openings have a sale within
+  5 s; at least 8 openings and 25% of them must line up, and clearly more than chance). Stored in
+  `camera_zones.config.timing`, refreshed every 3 hours. A till with too few sales borrows the drawer's other till's gap.
+- Openings are judged at opening + gap, ± 20 s, and only once the drawer's timing is known (or 40+ openings showed no
+  clear gap: then no correction). New explanations state the correction used.
+- When a gap is first measured or moves by 3 s or more, the last 7 days' openings whose flag nobody has reviewed are
+  judged again. A flag that now lines up with a cash/unknown sale is closed as *legitimate* with an automatic review note
+  ("Closed automatically: after correcting the drawer's timing, POS 2 recorded … at …"). Reviewed flags are left alone.
+- Overview → *Cash drawer openings* shows each till's measured gap ("measuring timing…" until known).
+- Tests: `test_drawer.py` now 10 (offset estimation incl. chance-only and too-few cases; the readiness gate; wrong
+  flags closed with a note, a reviewed flag kept, only true no-sale openings left; the summary shows the gap).
+  Full suite 118 passed; `tsc` and `next build` pass.
 
 
 ### Overview: cash, card and discounts

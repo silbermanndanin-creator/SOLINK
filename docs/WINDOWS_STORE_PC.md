@@ -199,6 +199,10 @@ both cash drawers and flags any opening with no cash sale on that drawer's own t
 5. Results appear a few minutes behind real time; each opening is checked once the next hourly sales report has been
    imported. **Overview** → *Cash drawer openings* shows openings, those with a cash sale, and those flagged. Morning
    and closing cash counts will be flagged too: mark them legitimate.
+6. Timing between the camera and the tills is measured automatically from the last 7 days (shown on the Overview card
+   per till, e.g. "POS 2: sales land +34 s from the camera"). Until it is known, openings wait. When the timing is
+   measured or changes, flags nobody has reviewed yet are checked again and the ones that line up with a sale are
+   closed automatically, with a note in their history.
 
 Staff should know about camera analytics as part of your workplace surveillance notice.
 

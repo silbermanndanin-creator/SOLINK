@@ -144,7 +144,10 @@ complete VideoSegment with start_at >= ack time ──▶ _claim() (SELECT … F
         cancels lighting changes) is compared with a "shut" reference; ≥ 25% changed for 2+ samples → VideoEvent
         drawer_open (continues into the next segment if still open)
         or, when /data/models/drawer_model.pkl exists, the trained model's score on the zone box (144x128 RGB)
-  ──▶ rule R (source video_drawer): opening time − each till's camera offset vs. POS events (completed, refunded,
+  ──▶ drawer timing: per zone and till, the gap between openings and completed sales (histogram peak over ±10 min,
+        last 7 days, refreshed every 3 h) → config.timing; openings wait until it is known; a gap that moves re-judges
+        unreviewed openings and closes flags that now line up with a sale (automatic review note)
+  ──▶ rule R (source video_drawer): opening time − each till's camera offset + measured gap vs. POS events (completed, refunded,
         no_sale, drawer_open) on the zone's own tills ± 20 s, once the POS has reported past the window; a nearby
         sale known to be non-cash leaves it flagged (not_cash) → exception
 ```
