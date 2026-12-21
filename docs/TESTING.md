@@ -57,7 +57,9 @@ don't split, carry-over), lighting changes ignored, and a synthetic POS-camera v
 judged until the POS reports past them, then the one with a sale is matched and the other flagged once (register clock
 offset applied; the exception's footage seeks to the opening). Matching uses only the drawer's own tills and only
 cash (or unknown-payment) sales within 20 s; the trained-model loader refuses anything but numpy arrays. Also
-`analytics-keep-only` and `drawer-zone`.
+`analytics-keep-only` and `drawer-zone`. Drawer timing: the gap estimator (finds +35 s, refuses chance-only data
+and too few openings); openings wait until the timing is known; flags raised at the wrong timing are closed with an
+automatic review note when the gap is measured, a reviewed flag is kept, and only true no-sale openings stay flagged.
 
 **Analytics tests** in `test_analytics.py`: the opt-in, scope, motion and failure tests need only FFmpeg; the counting,
 after-hours and face-blur tests skip unless the models and the test image are in `backend/data/models` (or

@@ -6,7 +6,8 @@ from pathlib import Path
 import numpy as np
 from sqlalchemy import select
 
-from app.models import Camera, CameraZone, ExceptionEvent, Register, VideoEvent
+from app.models import Camera, CameraZone, ExceptionEvent, ExceptionReview, Register, VideoEvent
+from app.rules import engine
 from app.rules.engine import evaluate_drawers
 from app.services import vision
 from tests.helpers import HEADER
@@ -65,7 +66,8 @@ def _sales(world, *times: str) -> None:
     world.import_csv(HEADER + "\n".join(rows) + "\n")
 
 
-def test_drawer_open_without_sale_is_flagged(world, client, db, tmp_path):
+def test_drawer_open_without_sale_is_flagged(world, client, db, tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "DRAWER_TIMING_MIN_OPENINGS", 1)  # judge without waiting for the drawer's timing
     cam, reg = world.cam, world.reg
     reg.clock_offset_seconds = 7.0  # the till's clock runs 7 s behind the recorder (calibrated)
     db.commit()
@@ -160,9 +162,10 @@ def test_keep_analytics_only(world, db):
         ["drawer_open"]
 
 
-def test_drawer_matches_only_cash_sales_on_its_own_tills(world, client, db):
+def test_drawer_matches_only_cash_sales_on_its_own_tills(world, client, db, monkeypatch):
     """Far drawer serves R1 and R3. Openings: cash sale (cleared), card sale (not cash), a sale on another till only
     (flagged), a cash sale 40 s later (outside 20 s: flagged), a cash sale on R3 (cleared)."""
+    monkeypatch.setattr(engine, "DRAWER_TIMING_MIN_OPENINGS", 1)
     cam = world.cam
     r2 = Register(organisation_id=world.org.id, location_id=world.loc.id, code="R2", name="Register 2")
     r3 = Register(organisation_id=world.org.id, location_id=world.loc.id, code="R3", name="Register 3")
@@ -264,3 +267,95 @@ def test_drawer_zone_command(world, db):
             raise AssertionError("expected an error")
         except ValueError:
             pass
+
+
+def test_estimate_drawer_offset():
+    rng = np.random.default_rng(1)
+    opens = list(np.cumsum(rng.uniform(120, 600, 60)))
+    sales = [o + 34 + rng.uniform(0, 4) for o in opens[:45]] + list(rng.uniform(0, opens[-1], 30))  # 15 with no sale
+    gap, n = engine.estimate_drawer_offset(opens, sales)
+    assert gap is not None and 34 <= gap <= 38 and n >= 45
+    assert engine.estimate_drawer_offset(opens, list(rng.uniform(0, opens[-1], 60)))[0] is None  # chance only
+    assert engine.estimate_drawer_offset(opens[:5], [o + 35 for o in opens[:5]])[0] is None  # too few to trust
+
+
+def _local(hhmmss: str) -> datetime:
+    return datetime.strptime(f"2026-12-03 {hhmmss}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=SYD).astimezone(timezone.utc)
+
+
+def test_drawer_timing_is_measured_and_wrong_flags_are_closed(world, client, db, monkeypatch):
+    """The till's sales land 35 s after the camera sees the drawer open (beyond the 20 s window). Judged without the
+    correction every opening looks unexplained; once the gap is measured only the openings with no sale stay flagged,
+    flags nobody reviewed are closed with a note, and a reviewed one is left alone."""
+    cam = world.cam
+    z = CameraZone(camera_id=cam.id, name="Far drawer", zone_type="cash_drawer", polygon=DRAWER,
+                   config={"register_ids": [world.reg.id]})
+    db.add(z)
+    db.flush()
+    opens = [_local("09:00:00") + timedelta(minutes=5 * i) for i in range(34)]
+    for t in opens:
+        db.add(VideoEvent(organisation_id=world.org.id, camera_id=cam.id, zone_id=z.id, event_type="drawer_open",
+                          start_at=t, end_at=t + timedelta(seconds=6), details={}))
+    db.commit()
+    world.csv_integration()
+    no_sale = set(range(30, 34))
+
+    def sale_rows(idx):
+        out = []
+        for i in idx:
+            at = (opens[i] + timedelta(seconds=35)).astimezone(SYD)
+            out.append(f"T{i:03d},S1,R1,E1,COMPLETED,03/12/2026 {at:%H:%M:%S},,10.00,0.91,,,,,,")
+        return out
+
+    # 1) a few openings' sales only: timing not known yet, so nothing is judged (and nothing flagged)
+    world.import_csv(HEADER + "\n".join(sale_rows(range(5)) + ["LATE,S1,R1,E1,COMPLETED,03/12/2026 13:00:00,,5.00,0.45,,,,,,"]) + "\n")
+    db.expire_all()
+    assert not db.get(CameraZone, z.id).config["timing"]["ready"]
+    assert all("pos_check" not in e.details for e in db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id)))
+
+    # 2) the old behaviour, judged with no correction: every opening is flagged (sales 35 s away)
+    monkeypatch.setattr(engine, "DRAWER_TIMING_MIN_OPENINGS", 1)
+    monkeypatch.setattr(engine, "estimate_drawer_offset", lambda o, s: (None, 0))
+    world.import_csv(HEADER + "\n".join(sale_rows(i for i in range(5, 34) if i not in no_sale)) + "\n")
+    evaluate_drawers(db, world.org.id, opens[0] - timedelta(hours=1), opens[-1] + timedelta(hours=1))
+    db.commit()
+    q = select(ExceptionEvent).where(ExceptionEvent.rule_code == "R_DRAWER_OPEN_NO_SALE",
+                                     ExceptionEvent.organisation_id == world.org.id)
+    assert len(list(db.scalars(q))) == 34
+    evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id).order_by(VideoEvent.start_at)))
+    by_ev = {int(x.dedupe_key.split("drawer")[1]): x for x in db.scalars(q)}
+    reviewed = by_ev[evs[7].id]
+    reviewed.status = "under_investigation"  # someone has already looked at this one
+    db.commit()
+
+    # 3) measure the timing: the gap is found, openings are judged again
+    monkeypatch.undo()
+    timing = engine.calibrate_drawer_zone(db, db.get(CameraZone, z.id), force=True)
+    assert timing["ready"] and 34 <= timing["offsets"][str(world.reg.id)] <= 36 and timing["openings"] == 34
+    evaluate_drawers(db, world.org.id, opens[0] - timedelta(hours=1), opens[-1] + timedelta(hours=1))
+    db.commit()
+    db.expire_all()
+    evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id).order_by(VideoEvent.start_at)))
+    checks = [e.details.get("pos_check") for e in evs]
+    assert [i for i, c in enumerate(checks) if c == "flagged"] == [7, 30, 31, 32, 33]
+    assert all(c == "sale" for i, c in enumerate(checks) if i not in (7, *no_sale))  # 7 kept its reviewed verdict
+    st = {int(x.dedupe_key.split("drawer")[1]): x for x in db.scalars(q)}
+    assert {i for i, e in enumerate(evs) if st[e.id].status == "unreviewed"} == no_sale
+    assert st[evs[7].id].status == "under_investigation"
+    assert all(st[evs[i].id].status == "legitimate" for i in range(30) if i != 7)
+    note = db.scalar(select(ExceptionReview.note).where(ExceptionReview.exception_id == st[evs[0].id].id))
+    assert note.startswith("Closed automatically: after correcting the drawer's timing, Register 1 recorded T000 at 09:00:35")
+
+    # a newly judged opening says which correction was used
+    t = _local("12:50:00")
+    db.add(VideoEvent(organisation_id=world.org.id, camera_id=cam.id, zone_id=z.id, event_type="drawer_open",
+                      start_at=t, end_at=t + timedelta(seconds=6), details={}))
+    db.commit()
+    evaluate_drawers(db, world.org.id, t - timedelta(minutes=5), t + timedelta(minutes=5))
+    db.commit()
+    new = db.scalar(q.where(ExceptionEvent.occurred_at == t))
+    assert "Register 1 sales land +35 s from the camera" in new.explanation
+    s = client.get(f"/api/analytics/summary?location_id={world.loc.id}&date=2026-12-03", headers=world.h).json()
+    d = next(x for x in s["drawers"] if x["zone_id"] == z.id)
+    assert d["timing"]["ready"] and d["timing"]["tills"][0]["register_name"] == "Register 1"
+    assert 34 <= d["timing"]["tills"][0]["gap_seconds"] <= 36

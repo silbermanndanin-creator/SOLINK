@@ -88,10 +88,11 @@ function Overview({ loc, tz, enabledCount, onSetup }: { loc: number; tz: string;
             </ComposedChart></ResponsiveContainer>}</CardContent></Card>;
       })}</div>
       {(s.data.drawers ?? []).length > 0 && <Card><CardHeader className="pb-2"><CardTitle className="text-sm">Cash drawer openings (experimental)</CardTitle>
-        <CardDescription>Openings seen on camera, checked against POS sales on the same register. Openings with no cash sale on the drawer's own tills within 20 seconds are flagged in Exceptions for you to review.</CardDescription></CardHeader><CardContent className="p-0">
+        <CardDescription>Openings seen on camera, checked against POS sales on the same register. Openings with no cash sale on the drawer's own tills within 20 seconds are flagged in Exceptions for you to review. Each till's timing against the camera is measured automatically from the last 7 days, and openings are only judged once it is known.</CardDescription></CardHeader><CardContent className="p-0">
         <Table><THead><TR><TH>Drawer</TH><TH>Register</TH><TH className="text-right">Openings</TH><TH className="text-right">With a sale</TH><TH className="text-right">Flagged</TH><TH className="text-right">Waiting for POS</TH></TR></THead>
           <TBody>{s.data.drawers.map((x: any) => <TR key={x.zone_id}><TD>{x.zone_name}<div className="text-xs text-muted-foreground">{x.camera_name}</div></TD>
-            <TD>{x.register_name ?? "Any till"}{x.uses_model && <div className="text-xs text-muted-foreground">trained model</div>}</TD>
+            <TD>{x.register_name ?? "Any till"}{x.uses_model && <div className="text-xs text-muted-foreground">trained model</div>}
+              <DrawerTiming t={x.timing} /></TD>
             {x.ready ? <><TD className="text-right tabular">{x.openings}</TD><TD className="text-right tabular">{x.matched_to_sale}</TD>
               <TD className="text-right tabular">{x.flagged > 0 ? <a className="text-primary underline" href="/exceptions?rule=R_DRAWER_OPEN_NO_SALE">{x.flagged}</a> : 0}</TD><TD className="text-right tabular">{x.waiting_for_pos}</TD></>
               : <TD colSpan={4} className="text-xs text-warning">Not marked shut yet</TD>}</TR>)}</TBody></Table></CardContent></Card>}
@@ -324,4 +325,13 @@ function ZoneEditor({ cam, onClose }: { cam: any; onClose: () => void }) {
           <Button size="icon" variant="ghost" className="size-7" aria-label={`Delete ${z.name}`} onClick={async () => { await api(`/api/analytics/zones/${z.id}`, { method: "DELETE" }); zones.reload(); }}><Trash2 className="size-3.5" /></Button></li>)}</ul>
       </div>
     </div></DialogContent></Dialog>;
+}
+
+function DrawerTiming({ t }: { t: any }) {
+  if (!t) return null;
+  if (!t.ready) return <div className="text-xs text-muted-foreground">Measuring timing ({t.openings} opening{t.openings === 1 ? "" : "s"} so far)…</div>;
+  const known = (t.tills ?? []).filter((x: any) => x.gap_seconds != null);
+  if (!known.length) return <div className="text-xs text-muted-foreground">No timing correction (no clear gap found)</div>;
+  return <div className="text-xs text-muted-foreground">{known.map((x: any) =>
+    <div key={x.register_name}>{x.register_name}: sales land {x.gap_seconds >= 0 ? "+" : ""}{Math.round(x.gap_seconds)} s from the camera ({x.matched} matched)</div>)}</div>;
 }

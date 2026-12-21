@@ -505,6 +505,7 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
                         "uses_model": model_ok,
                         "marked_shut_at": (z.config or {}).get("reference_at"), "openings": len(evs),
                         "ready": bool((z.config or {}).get("reference_at")) or model_ok,
+                        "timing": _timing_out(db, z),
                         "matched_to_sale": sum((e.details or {}).get("pos_check") == "sale" for e in evs),
                         "flagged": sum((e.details or {}).get("pos_check") in ("flagged", "not_cash") for e in evs),
                         "waiting_for_pos": sum((e.details or {}).get("pos_check") is None for e in evs)})
@@ -520,6 +521,16 @@ def summary(location_id: int, date_: date = Query(alias="date"), bucket_minutes:
                       "Cash drawer checks are experimental: an opening is a large change from the picture of the "
                       "drawer shut. Hands or objects over the drawer can look like an opening; mark it shut again if "
                       "the camera or lighting changes."]}
+
+
+def _timing_out(db: Session, z: CameraZone) -> dict:
+    t = (z.config or {}).get("timing") or {}
+    tills = []
+    for k, v in (t.get("offsets") or {}).items():
+        reg = db.get(Register, int(k)) if k.isdigit() else None
+        tills.append({"register_name": reg.name if reg else "Any till", "gap_seconds": v,
+                      "matched": (t.get("matched") or {}).get(k)})
+    return {"ready": bool(t.get("ready")), "openings": t.get("openings", 0), "measured_at": t.get("at"), "tills": tills}
 
 
 @router.post("/run")

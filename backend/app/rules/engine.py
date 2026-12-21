@@ -438,6 +438,140 @@ DRAWER_EXPLAINED_BY = ("completed", "refunded", "no_sale", "drawer_open")
 NON_CASH = ("card", "other")
 
 
+# Drawer timing. The camera's recording clock and each till's clock rarely agree to the second, and a 20 s window needs
+# them to. Each drawer zone measures, per till, the gap at which its openings and that till's sales line up (sales land
+# 0-5 s after the drawer opens): the offset where the most openings have a sale within DRAWER_TIMING_TOL_S. Openings
+# are only judged once a drawer's timing is known (or enough openings showed no clear gap, then no correction).
+DRAWER_TIMING_RANGE_S = 600          # search gaps up to 10 minutes either way
+DRAWER_TIMING_TOL_S = 5
+DRAWER_TIMING_DAYS = 7
+DRAWER_TIMING_MIN_MATCHED = 8        # openings that must line up with a sale at the chosen gap
+DRAWER_TIMING_MIN_SHARE = 0.25       # ...and at least this share of the openings
+DRAWER_TIMING_MIN_OPENINGS = 40      # with no clear gap after this many openings, judge without a correction
+DRAWER_TIMING_REFRESH = timedelta(hours=3)
+DRAWER_TIMING_CHANGED_S = 3          # re-judge recent openings when a till's gap moves by this much
+
+
+def estimate_drawer_offset(opens: list[float], sales: list[float]) -> tuple[float | None, int]:
+    """Gap (seconds, sale minus opening) at which the most openings have a sale within DRAWER_TIMING_TOL_S, and how many
+    openings line up there. None when no gap stands out (too few matches, or no better than chance)."""
+    import numpy as np
+    if not opens or not sales:
+        return None, 0
+    R, T = DRAWER_TIMING_RANGE_S, DRAWER_TIMING_TOL_S
+    s = np.sort(np.asarray(sales, dtype=float))
+    counts = np.zeros(2 * R + 1, dtype=np.int32)
+    diffs_per_open = []
+    for o in opens:
+        lo, hi = np.searchsorted(s, o - R - T), np.searchsorted(s, o + R + T, side="right")
+        d = s[lo:hi] - o
+        diffs_per_open.append(d)
+        if not len(d):
+            continue
+        hit = np.zeros(2 * R + 1, dtype=bool)
+        for x in d:
+            a, b = max(0, int(np.floor(x - T)) + R), min(2 * R, int(np.ceil(x + T)) + R)
+            if a <= b:
+                hit[a:b + 1] = True
+        counts += hit
+    best = int(counts.max())
+    peaks = np.flatnonzero(counts == best) - R
+    centre = int(peaks[np.argmin(np.abs(peaks))])
+    baseline = float(np.median(counts))
+    if best < max(DRAWER_TIMING_MIN_MATCHED, DRAWER_TIMING_MIN_SHARE * len(opens)) or best < 3 * (baseline + 1):
+        return None, best
+    near = [float(d[np.argmin(np.abs(d - centre))]) for d in diffs_per_open
+            if len(d) and np.min(np.abs(d - centre)) <= T]
+    return round(float(np.median(near)), 1), best
+
+
+def _cam_offset(db, reg_id: int | None, cam_id: int) -> float:
+    if reg_id is None:
+        return 0.0
+    m = db.scalar(select(RegisterCameraMapping).where(RegisterCameraMapping.register_id == reg_id,
+                                                      RegisterCameraMapping.camera_id == cam_id))
+    return m.camera_offset_seconds if m is not None else 0.0
+
+
+def calibrate_drawer_zone(db: Session, z: CameraZone, *, force: bool = False) -> dict | None:
+    """Measure (or refresh) a drawer zone's timing from its last DRAWER_TIMING_DAYS of openings. Stored in
+    config.timing = {offsets: {till id: gap s or None}, matched: {...}, openings, at, ready}. When a till's gap moves,
+    recent openings that nobody has reviewed are judged again."""
+    from app.core.timeutil import utcnow
+    cfg = dict(z.config or {})
+    old = cfg.get("timing") or {}
+    if not force and old.get("ready") and datetime.fromisoformat(old["at"]) > utcnow() - DRAWER_TIMING_REFRESH:
+        return old
+    cam = db.get(Camera, z.camera_id)
+    last = db.scalar(select(VideoEvent.start_at).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "drawer_open")
+                     .order_by(VideoEvent.start_at.desc()).limit(1))
+    if last is None:
+        return old or None
+    since = last - timedelta(days=DRAWER_TIMING_DAYS)
+    evs = list(db.scalars(select(VideoEvent).where(VideoEvent.zone_id == z.id, VideoEvent.event_type == "drawer_open",
+                                                   VideoEvent.start_at >= since,
+                                                   VideoEvent.review_status != "false_positive")))
+    regs = _drawer_regs(z) or [None]
+    offsets, matched = {}, {}
+    for rid in regs:
+        q = select(TransactionEvent.normalized_event_time).where(
+            TransactionEvent.location_id == cam.location_id, TransactionEvent.event_type == "completed",
+            TransactionEvent.normalized_event_time >= since - timedelta(seconds=DRAWER_TIMING_RANGE_S * 2),
+            TransactionEvent.normalized_event_time <= last + timedelta(seconds=DRAWER_TIMING_RANGE_S * 2))
+        if rid is not None:
+            q = q.where(TransactionEvent.register_id == rid)
+        sales = [t.timestamp() for t in db.scalars(q)]
+        off = _cam_offset(db, rid, cam.id)
+        d, n = estimate_drawer_offset([e.start_at.timestamp() - off for e in evs], sales)
+        offsets[str(rid or "any")], matched[str(rid or "any")] = d, n
+    ready = any(v is not None for v in offsets.values()) or len(evs) >= DRAWER_TIMING_MIN_OPENINGS
+    timing = {"offsets": offsets, "matched": matched, "openings": len(evs), "at": utcnow().isoformat(), "ready": ready}
+    cfg["timing"] = timing
+    z.config = cfg
+    # openings judged before were compared at the old gap (none measured = no correction)
+    before = old.get("offsets") or {}
+    moved = [k for k, v in offsets.items() if abs((v or 0.0) - (before.get(k) or 0.0)) >= DRAWER_TIMING_CHANGED_S]
+    if moved and ready:
+        _rejudge_openings(db, evs)
+    db.flush()
+    return timing
+
+
+def _rejudge_openings(db: Session, evs: list) -> None:
+    """Clear the verdict on openings whose exception (if any) nobody has reviewed, so they are judged again."""
+    for e in evs:
+        if not (e.details or {}).get("pos_check"):
+            continue
+        x = db.scalar(select(ExceptionEvent).where(ExceptionEvent.dedupe_key.like(f"r%:drawer{e.id}")).limit(1))
+        if x is not None and x.status != "unreviewed":
+            continue
+        e.details = {k: v for k, v in e.details.items() if k != "pos_check"}
+
+
+def _clear_retimed(db: Session, ev, row, tz) -> None:
+    """An opening flagged before its drawer's timing was corrected now lines up with a sale: close the flag (if nobody
+    has reviewed it) and say why in its review history."""
+    from app.core.timeutil import utcnow
+    from app.models import ExceptionReview
+    for x in db.scalars(select(ExceptionEvent).where(ExceptionEvent.dedupe_key.like(f"r%:drawer{ev.id}"),
+                                                     ExceptionEvent.status == "unreviewed")):
+        te, _, ext, rname, _ = row
+        db.add(ExceptionReview(exception_id=x.id, user_id=None, from_status=x.status, to_status="legitimate",
+                               note=(f"Closed automatically: after correcting the drawer's timing, {rname or 'the till'} "
+                                     f"recorded {(ext or 'a sale').split(' ')[0]} at "
+                                     f"{te.normalized_event_time.astimezone(tz):%H:%M:%S} for this opening.")))
+        x.status, x.reviewed_at = "legitimate", utcnow()
+
+
+def _timing_gap(z: CameraZone, rid: int | None) -> float | None:
+    t = (z.config or {}).get("timing") or {}
+    offs = t.get("offsets") or {}
+    v = offs.get(str(rid or "any"))
+    if v is None:  # a till with too few sales of its own borrows another till's gap on the same drawer
+        v = next((x for x in offs.values() if x is not None), None)
+    return v
+
+
 def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: bool) -> list[Candidate]:
     """Cash drawer openings seen on camera (VideoEvent drawer_open from a cash_drawer zone) with no cash sale, refund or
     no-sale on the drawer's own till(s) within the window. A sale whose payment method is known and not cash does not
@@ -446,6 +580,10 @@ def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: b
     report never causes a flag. Openings are marked in their details: pos_check = sale | not_cash | flagged."""
     window = timedelta(seconds=(defn.drawer.window_seconds if defn.drawer else 20))
     db.flush()  # autoflush is off: just-imported sales must be visible to the queries below
+    if record:
+        for z in db.scalars(select(CameraZone).join(Camera, Camera.id == CameraZone.camera_id)
+                            .where(Camera.organisation_id == org_id, CameraZone.zone_type == "cash_drawer")):
+            calibrate_drawer_zone(db, z)
     evq = select(VideoEvent).where(VideoEvent.organisation_id == org_id, VideoEvent.event_type == "drawer_open",
                                    VideoEvent.start_at >= start - window, VideoEvent.start_at < end)
     events = [e for e in db.scalars(evq.order_by(VideoEvent.start_at))
@@ -458,6 +596,8 @@ def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: b
         z = zones.get(ev.zone_id)
         if z is None or z.zone_type != "cash_drawer":
             continue
+        if not ((z.config or {}).get("timing") or {}).get("ready"):
+            continue  # the drawer's timing is not known yet: judging now would flag sales that are only offset
         cam = db.get(Camera, ev.camera_id)
         loc = env.locations.get(cam.location_id)
         tz = ZoneInfo(loc.timezone)
@@ -472,12 +612,15 @@ def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: b
         for reg in regs or [None]:
             m = db.scalar(select(RegisterCameraMapping).where(RegisterCameraMapping.register_id == reg.id,
                                                               RegisterCameraMapping.camera_id == cam.id)) if reg else None
-            targets.append((reg, ev.start_at - timedelta(seconds=m.camera_offset_seconds if m else 0.0)))
-        at = targets[0][1]
-        if latest is None or latest < max(t for _, t in targets) + window:
+            gap = _timing_gap(z, reg.id if reg else None) or 0.0
+            # (till, opening on the camera clock less the camera offset, where its sale should land on the till clock)
+            t_open = ev.start_at - timedelta(seconds=m.camera_offset_seconds if m else 0.0)
+            targets.append((reg, t_open, t_open + timedelta(seconds=gap)))
+        at = targets[0][1]  # stored on the exception: the footage seeks from this
+        if latest is None or latest < max(t for _, _, t in targets) + window:
             continue  # the POS has not reported this far yet
         cash_near, other_near, nearest = [], [], []
-        for reg, t in targets:
+        for reg, _, t in targets:
             q = (select(TransactionEvent, Transaction.payment_method, Transaction.external_id, Register.name)
                  .outerjoin(Transaction, Transaction.id == TransactionEvent.transaction_id)
                  .outerjoin(Register, Register.id == TransactionEvent.register_id)
@@ -500,6 +643,8 @@ def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: b
         if record:
             ev.details = {**(ev.details or {}), "pos_check": verdict}
         if verdict == "sale":
+            if record:
+                _clear_retimed(db, ev, cash_near[0], tz)
             continue
 
         def _desc(row) -> str:
@@ -532,8 +677,13 @@ def _drawer_openings(db, rule, defn, org_id, start, end, caps, env, *, record: b
                 Transaction.location_id == cam.location_id, Transaction.payment_method.is_not(None)).limit(1)) is not None
         if not pay_cache[cam.location_id]:
             miss.append("POS reports have no payment method: any sale nearby, cash or not, clears an opening")
+        gaps = [(r.name if r else "the tills", round((te - to).total_seconds())) for r, to, te in targets if te != to]
+        timing = ""
+        if gaps:
+            timing = (" Times are compared after the drawer's measured timing (" + ", ".join(
+                f"{n} sales land {g:+d} s from the camera" for n, g in gaps) + "); 'before/after' is relative to that.")
         expl = (f"{rule.name}: the {z.name} zone on {cam.name} looked open at {local:%d/%m/%Y %H:%M:%S} (about {secs} s), "
-                f"and {finding} Check the footage (the camera's on-screen clock is the reference): the drawer may have "
+                f"and {finding}{timing} Check the footage (the camera's on-screen clock is the reference): the drawer may have "
                 "been opened for a cash count, change or a float, or the camera may have misread something in front of "
                 "the drawer. This is a prompt for review, not a finding.")
         out.append(Candidate(rule, f"r{rule.id}:drawer{ev.id}", at, cam.location_id, regs[0].id if regs else None, None,
